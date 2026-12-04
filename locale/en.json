@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SSH and WSL workspaces",
+    "description": "Bind a local project with dsh-ssh bind, then ask the agent to preview and publish its build. Open the directory printed by dsh-ssh remote for server status, file browsing, service logs and restart. On Windows, choose a WSL folder from Add workspace."
+  }
+}
