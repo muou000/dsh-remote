@@ -1,13 +1,14 @@
 {
   "name": "dsh-ssh",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/muou000/dsh-remote.git" },
   "description": "Workspace-bound SSH deployments and server operations, with a WSL workspace picker for Windows.",
   "type": "module",
   "license": "MIT",
   "bin": { "dsh-ssh": "./bin/dsh-ssh.js" },
   "exports": {
     ".": "./index.js",
-    "./client": "./vendor/wsl/client.js",
+    "./client": "./client.js",
     "./wsl": "./vendor/wsl/index.mjs",
     "./package.json": "./package.json",
     "./cordis.patch.yml": "./cordis.patch.yml",
@@ -16,8 +17,11 @@
     "./wsl/icon": "./vendor/wsl/icon.svg",
     "./wsl/locale/*.json": "./vendor/wsl/locale/*.json"
   },
-  "files": ["index.js", "bin", "lib/*.js", "lib/remote.py", "vendor/wsl", "cordis.patch.yml", "icon.svg", "locale", "README.md", "LICENSE", "docs/testing.md", "scripts/smoke-loopback.mjs"],
-  "scripts": { "test": "node --test" },
+  "files": ["index.js", "client.js", "client/ssh.js", "bin", "lib/*.js", "lib/remote.py", "vendor/wsl", "cordis.patch.yml", "icon.svg", "locale", "README.md", "LICENSE", "docs/testing.md", "scripts/build-client.mjs", "scripts/smoke-loopback.mjs"],
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "test": "node scripts/build-client.mjs --check && node --test"
+  },
   "engines": { "node": ">=22", "dsh": ">=0.2.2-rc.5 <0.3.0" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

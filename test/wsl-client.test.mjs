@@ -1,31 +1,29 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { createWslClient } from '../vendor/wsl/client.js'
 import { setImmediate as flush } from 'node:timers/promises'
 import { test } from 'node:test'
 import vm from 'node:vm'
 
-const source = await readFile(new URL('../vendor/wsl/client.js', import.meta.url), 'utf8')
-const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+const source = `(${createWslClient.toString()})(require)`
 const holes = ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow']
 
 // Exercise lazy module registration and lifecycle, without rendering or emulating a browser DOM.
 function harness(mode, granted = true) {
-  let plugin, moduleId, capability = mode
+  let capability = mode
   const window = new EventTarget(), calls = [], entries = new Map(), dictionaries = new Set(), disposers = []
-  window.__ModuleLoader__ = { load(module) { moduleId = module.id; plugin = module.factory(id => { assert.equal(id, 'react'); return {} }) } }
+  const require = id => { assert.equal(id, 'react'); return {} }
   const fetch = async (url, init) => {
     calls.push(url)
     if (typeof capability === 'function') return capability(url, init)
     return capability === null ? new Response('disabled', { status: 404 }) : Response.json({ wsl: true, picker: capability })
   }
-  vm.runInNewContext(source, { window, URLSearchParams, AbortController, AbortSignal, fetch })
+  const plugin = vm.runInNewContext(source, { window, URLSearchParams, AbortController, AbortSignal, fetch, require })
   const ctx = {
     effect(setup) { disposers.push(setup()) }, on() { return () => {} },
     locale: { bind: () => key => key, register(ns, language) { const key = ns + '/' + language; dictionaries.add(key); return () => dictionaries.delete(key) } },
     slots: { inject(name, wrap) { return wrap() }, register({ name, ...options }) { entries.set(name, options); return () => entries.delete(name) } },
     remoteAccess: { whenAccess(action, setup) { assert.equal(action, 'directoryPicker/pick'); if (granted) disposers.push(setup()) } },
   }
-  assert.equal(moduleId, manifest.name)
   plugin.apply(ctx)
   return { calls, entries, dictionaries, plugin, change(next) { capability = next; window.dispatchEvent(new Event('focus')) },
     dispose() { for (const stop of disposers.reverse()) stop() } }

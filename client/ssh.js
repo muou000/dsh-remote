@@ -1,0 +1,423 @@
+// The bundle embeds this self-contained factory beside the WSL client factory.
+export function createSshClient(require) {
+  const React = require('react')
+  const h = React.createElement
+  const namespace = 'dshSshManager'
+  const panel = 'dsh-ssh.workspaces'
+  const base = 'api/dsh-ssh/manage/'
+
+  const zh = {
+    title: 'SSH 工作区', intro: '管理本地项目的部署目标，或为服务器创建独立的运维会话。',
+    refresh: '刷新', refreshing: '正在刷新…', retry: '重试', back: '返回工作区列表', cancel: '取消',
+    local: '绑定本地项目', remote: '新建远程工作区', edit: '编辑绑定', unbind: '解除绑定',
+    list: '已绑定工作区', empty: '还没有 SSH 工作区。选择上方的绑定或新建操作开始。',
+    deployType: '本地部署', remoteType: '远程运维', open: '打开会话', opening: '正在打开…',
+    localIntro: '选择 DSH 项目和构建产物目录，Agent 即可预览并发布到绑定的服务器。',
+    remoteIntro: 'DSH 会为服务器创建本地会话入口，远程文件通过 SSH 按需读取。',
+    editIntro: '保存后，此工作区内的 SSH 工具将使用新的连接设置。',
+    workspace: '本地工作区', pick: '选择或添加工作区', choose: '请选择工作区',
+    name: '工作区名称', nameHint: '用于命名本地会话入口；支持字母、数字、点、下划线和短横线。',
+    connection: '连接方式', direct: '主机地址', alias: 'OpenSSH 配置别名',
+    host: '主机地址', aliasField: '主机别名', aliasHint: '使用 DSH 主机账户的 OpenSSH 配置、密钥和已信任主机记录。',
+    user: 'SSH 用户名（可选）', userHint: '默认 SSH 用户', port: 'SSH 端口', key: '私钥文件路径（可选）',
+    keyHint: '填写 DSH 主机上的路径；留空使用 SSH agent 或默认密钥。',
+    root: '远程目录', deployRootHint: '首次发布需要一个专用空目录，或可由 SSH 用户创建的路径。',
+    remoteRootHint: '用绝对路径限定 Agent 可以浏览的范围。', rootAll: '选择 / 将允许 Agent 浏览该账户可读取的整个服务器文件系统。', source: '本地产物目录',
+    sourceHint: '相对于本地工作区的构建目录，例如 dist。', service: 'systemd 用户服务（可选）',
+    serviceHint: '指定后可读取该服务的日志和重启服务。', save: '保存绑定', create: '创建工作区', saving: '正在保存…',
+    test: '测试连接', testing: '正在连接…', reachable: 'SSH 连接成功', absent: '远程目录尚不存在。',
+    hostKey: '首次连接：核对服务器指纹', verify: '请通过独立渠道向服务器管理员核对下列完整指纹。相符后再信任并继续。',
+    fingerprint: 'SHA-256 指纹', algorithm: '密钥算法', destination: '服务器', trust: '信任并继续', reject: '取消本次连接',
+    busyTrust: '正在确认…', trustedCancel: '已取消本次连接。',
+    saved: '绑定已保存', created: '已创建远程工作区', untested: '此配置尚未测试 SSH 连接，可在编辑绑定时测试。', removed: '绑定已解除',
+    unbindTitle: '解除这个工作区的 SSH 绑定？', unbindHint: '本地目录、远端文件和已有会话将保留。',
+    failed: '操作失败', forbidden: '此操作需要在 DSH Host 的本机所有者会话中执行。',
+    invalidResponse: 'Host 返回了无法识别的结果，请刷新后重试。',
+    loadError: '工作区列表加载失败', conflict: '绑定或名称发生冲突。请返回列表刷新后重试。',
+    selectWorkspace: '请选择要绑定的本地项目。', alreadyBound: '此项目已有 SSH 绑定，请在列表中选择「编辑绑定」。',
+    invalidName: '请输入有效的工作区名称，例如 site-ops。', invalidHost: '请填写 SSH 主机地址或配置别名。',
+    invalidPort: 'SSH 端口必须是 1 到 65535 之间的整数。', invalidRoot: '请填写远程 Linux 绝对路径；发布目录必须在 / 下。',
+    invalidSource: '请填写工作区内的相对构建目录，例如 dist。', invalidKey: '请填写 Host 上的绝对密钥路径或 ~/.ssh/...。',
+    sync: 'DSH 工作区列表尚未同步。请刷新后重新打开。', recordError: '绑定记录无法读取',
+  }
+  const en = {
+    title: 'SSH workspaces', intro: 'Manage deployment targets for local projects and open dedicated server operations sessions.',
+    refresh: 'Refresh', refreshing: 'Refreshing…', retry: 'Retry', back: 'Back to workspaces', cancel: 'Cancel',
+    local: 'Bind a local project', remote: 'New remote workspace', edit: 'Edit binding', unbind: 'Unbind',
+    list: 'Bound workspaces', empty: 'No SSH workspaces yet. Bind a project or create a remote workspace to start.',
+    deployType: 'Local deployment', remoteType: 'Remote operations', open: 'Open session', opening: 'Opening…',
+    localIntro: 'Choose a DSH project and its build directory to preview and publish releases to the bound server.',
+    remoteIntro: 'DSH creates a local entry for server sessions. Remote files are read over SSH on demand.',
+    editIntro: 'After saving, SSH tools in this workspace will use the updated connection settings.',
+    workspace: 'Local workspace', pick: 'Choose or add a workspace', choose: 'Choose a workspace',
+    name: 'Workspace name', nameHint: 'Names the local session directory. Use letters, numbers, dots, underscores or hyphens.',
+    connection: 'Connection method', direct: 'Host address', alias: 'OpenSSH config alias',
+    host: 'Host address', aliasField: 'Host alias', aliasHint: 'Use the DSH host account’s OpenSSH configuration, keys and trusted host records.',
+    user: 'SSH user (optional)', userHint: 'Default SSH user', port: 'SSH port', key: 'Private key file path (optional)',
+    keyHint: 'A path on the DSH host. Leave blank to use the SSH agent or default keys.',
+    root: 'Remote directory', deployRootHint: 'First deployment needs a dedicated empty directory or a path the SSH user can create.',
+    remoteRootHint: 'An absolute path defining where the agent can browse.', rootAll: 'Choosing / lets the agent browse the entire server filesystem readable by this SSH account.', source: 'Build directory',
+    sourceHint: 'A build directory relative to the local workspace, such as dist.', service: 'systemd user service (optional)',
+    serviceHint: 'Specify a user service to enable logs and restart.', save: 'Save binding', create: 'Create workspace', saving: 'Saving…',
+    test: 'Test connection', testing: 'Connecting…', reachable: 'SSH connection succeeded', absent: 'The remote directory does not exist yet.',
+    hostKey: 'First connection: verify host key', verify: 'Verify the complete fingerprint below with the server administrator through an independent channel before trusting this key.',
+    fingerprint: 'SHA-256 fingerprint', algorithm: 'Key algorithm', destination: 'Server', trust: 'Trust and continue', reject: 'Cancel connection',
+    busyTrust: 'Confirming…', trustedCancel: 'Connection cancelled.',
+    saved: 'Binding saved', created: 'Remote workspace created', untested: 'This configuration has not been tested. Open Edit binding to test SSH.', removed: 'Binding removed',
+    unbindTitle: 'Remove this workspace’s SSH binding?', unbindHint: 'Local folders, remote files and existing sessions are retained.',
+    failed: 'Operation failed', forbidden: 'This action requires a local owner session on the DSH host.',
+    invalidResponse: 'Unexpected Host response. Refresh and try again.',
+    loadError: 'Could not load workspaces', conflict: 'The binding or name conflicts with a change. Go back, refresh and try again.',
+    selectWorkspace: 'Choose the local project to bind.', alreadyBound: 'This project is already bound. Use Edit binding in the list.',
+    invalidName: 'Enter a valid workspace name, such as site-ops.', invalidHost: 'Enter an SSH host address or config alias.',
+    invalidPort: 'The SSH port must be an integer between 1 and 65535.', invalidRoot: 'Enter an absolute Linux path. A deployment directory must be below /.',
+    invalidSource: 'Enter a relative build directory within the workspace, such as dist.', invalidKey: 'Enter an absolute path on the Host or ~/.ssh/....',
+    sync: 'The DSH workspace list is still syncing. Refresh and try opening again.', recordError: 'Could not read the binding',
+  }
+
+  function problem(key, detail = '') { return Object.assign(new Error(detail), { uiKey: key }) }
+  async function request(action, body, signal) {
+    const options = { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]) }
+    if (body !== undefined) {
+      options.headers = { 'content-type': 'application/json' }
+      options.body = JSON.stringify(body)
+    }
+    const response = await fetch(base + action, options)
+    const data = await response.json().catch(() => null)
+    if (!response.ok) {
+      if ([401, 403].includes(response.status)) throw problem('forbidden', data?.message)
+      if (response.status === 409 && data?.error === 'conflict') throw problem('conflict', data.message)
+      throw problem('failed', data?.message || `HTTP ${response.status}`)
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw problem('invalidResponse')
+    return data
+  }
+
+  function draftFor(kind, row) {
+    const b = row?.binding
+    return {
+      kind, id: row?.id ?? '', original: b ?? null, mode: b?.mode ?? (kind === 'remote' ? 'remote' : 'deploy'),
+      method: b && !b.connection ? 'alias' : 'direct', host: b?.host ?? '', root: b?.remoteRoot ?? '',
+      user: b?.connection?.user ?? '', port: String(b?.connection?.port ?? ''), key: b?.connection?.identityFile ?? '',
+      name: '', source: b?.source ?? 'dist', service: b?.service ?? '',
+    }
+  }
+
+  function bindingOf(d) {
+    const host = d.host.trim(), remoteRoot = d.root.trim(), service = d.service.trim()
+    if (!host || /\s/.test(host)) throw problem('invalidHost')
+    if (!remoteRoot.startsWith('/') || remoteRoot.includes('\\') || remoteRoot.split('/').includes('..') ||
+      (d.mode === 'deploy' && !remoteRoot.split('/').some(p => p && p !== '.'))) throw problem('invalidRoot')
+    const binding = { mode: d.mode, host, remoteRoot }
+    if (d.mode === 'deploy') {
+      const source = d.source.trim()
+      if (!source || /^[a-z]:|^[\\/]/i.test(source) || source.split(/[\\/]/).includes('..') || !source.split(/[\\/]/).some(p => p && p !== '.')) throw problem('invalidSource')
+      binding.source = source
+    }
+    if (service) binding.service = service
+    if (d.method === 'direct') {
+      const connection = {}, port = d.port.trim(), key = d.key.trim()
+      if (port && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)) throw problem('invalidPort')
+      if (key && !/^(?:~\/|\/|[a-z]:[\\/]|\\\\)/i.test(key)) throw problem('invalidKey')
+      if (port) connection.port = Number(port)
+      if (key) connection.identityFile = key
+      if (d.user.trim()) connection.user = d.user.trim()
+      binding.connection = connection
+    }
+    return binding
+  }
+
+  function saveArgs(d, binding) {
+    if (d.kind === 'remote') {
+      const name = d.name.trim()
+      if (!/^[a-z0-9][a-z0-9_.-]{0,79}$/i.test(name)) throw problem('invalidName')
+      return ['remote', { name, binding }]
+    }
+    if (!d.id) throw problem('selectWorkspace')
+    return ['bind', { id: d.id, binding, expected: d.original }]
+  }
+
+  function workspace(value) {
+    if (!value || typeof value.id !== 'string' || !value.id || typeof value.directory !== 'string') throw problem('invalidResponse')
+    return value
+  }
+  function needsTrust(reply) {
+    if (reply.status === 'trusted') return false
+    if (reply.status !== 'needs-trust' || !reply.host || !Number.isInteger(reply.port) || !reply.algorithm ||
+      !/^SHA256:[\w+/=-]+$/.test(reply.fingerprint) || typeof reply.challenge !== 'string' || !reply.challenge) throw problem('invalidResponse')
+    return true
+  }
+
+  // Own pending requests in the mounted panel. An edited draft can never reuse an
+  // earlier fingerprint challenge. The Host independently verifies the token and fingerprint.
+  function createModel(call = request, openWorkspace) {
+    let state = { rows: [], loaded: false, busy: '', form: null, pending: null, remove: null, notice: null, result: null, tested: null }
+    let active
+    const listeners = new Set()
+    function set(patch) {
+      state = { ...state, ...patch }
+      for (const notify of listeners) notify()
+    }
+    function feedback(key, detail = '', kind = 'info') { return { key, detail, kind } }
+    async function run(busy, fn) {
+      if (active) return
+      const life = new AbortController()
+      active = life
+      set({ busy, notice: null })
+      try {
+        const update = patch => { life.signal.throwIfAborted(); set(patch) }
+        const send = async (key, data) => {
+          life.signal.throwIfAborted()
+          const value = await call(key, data, life.signal)
+          life.signal.throwIfAborted()
+          return value
+        }
+        await fn(send, update, life.signal)
+      } catch (err) {
+        if (!life.signal.aborted) {
+          const key = err.uiKey || (busy === 'refresh' ? 'loadError' : 'failed')
+          const invalidated = key === 'forbidden' || err.catalogUnavailable
+            ? { rows: [], loaded: false, form: null, remove: null, pending: null, result: null, tested: null } : {}
+          set({ ...invalidated, notice: feedback(key, err.message, 'error') })
+        }
+      } finally {
+        if (active === life) { active = undefined; set({ busy: '' }) }
+      }
+    }
+    function retain(row) {
+      const rows = state.rows.filter(r => r.id !== row.id)
+      rows.unshift(row)
+      return rows
+    }
+    async function rowsFrom(send) {
+      try {
+        const { workspaces } = await send('workspaces')
+        if (!Array.isArray(workspaces)) throw problem('invalidResponse')
+        return workspaces.map(workspace)
+      } catch (err) {
+        throw Object.assign(problem(err.uiKey || 'loadError', err.message), { catalogUnavailable: true })
+      }
+    }
+    async function complete(intent, form, binding, send, update) {
+      if (intent === 'test') {
+        const { status } = await send('test', { binding })
+        if (!status || typeof status !== 'object') throw problem('invalidResponse')
+        update({ tested: { form, name: status.hostname || binding.host }, result: { kind: 'test', status }, notice: feedback('reachable', status.hostname || binding.host, 'success') })
+        return
+      }
+      const [action, args] = saveArgs(form, binding)
+      const row = workspace((await send(action, args)).workspace)
+      update({ rows: retain(row), form: null, pending: null, result: { kind: 'save', row, tested: state.tested?.form === form ? state.tested.name : null }, tested: null, notice: feedback(action === 'remote' ? 'created' : 'saved', row.directory, 'success') })
+    }
+    return {
+      snapshot: () => state,
+      subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+      stop() { active?.abort(); active = undefined; set({ busy: '', pending: null }) },
+      load: () => run('refresh', async (send, update) => update({ rows: await rowsFrom(send), loaded: true })),
+      begin(kind, row) {
+        if (active || !state.loaded || (kind === 'edit' && !row?.binding)) return
+        set({ form: draftFor(kind, row), tested: null, result: null, pending: null, remove: null, notice: null })
+      },
+      back() { if (!active) set({ form: null, result: null, pending: null, remove: null, notice: null }) },
+      field(key, value) {
+        if (!active && state.form) set({ form: { ...state.form, [key]: value }, pending: null, tested: null, notice: null, result: null })
+      },
+      choose(id) {
+        if (active || state.form?.kind !== 'local') return
+        set({ form: { ...state.form, id: '' }, pending: null, result: null })
+        return run('refresh', async (send, update) => {
+          const rows = await rowsFrom(send)
+          update({ rows, loaded: true })
+          const row = rows.find(r => r.id === id)
+          if (!row) throw problem('selectWorkspace')
+          if (row.binding || row.error) throw problem(row.error ? 'recordError' : 'alreadyBound', row.error || '')
+          update({ form: { ...state.form, id: row.id } })
+        })
+      },
+      submit(intent) {
+        const form = state.form
+        if (!state.loaded || !form || state.pending || !['test', 'save'].includes(intent)) return
+        return run(intent, async (send, update) => {
+          const binding = bindingOf(form)
+          if (intent === 'save') saveArgs(form, binding)
+          update(intent === 'test' ? { result: null, tested: null } : { result: null })
+          if (binding.connection) {
+            const probe = await send('probe', { binding })
+            if (needsTrust(probe)) { update({ pending: { probe, binding, intent, form } }); return }
+          }
+          await complete(intent, form, binding, send, update)
+        })
+      },
+      confirm() {
+        const pending = state.pending
+        if (!pending || pending.form !== state.form) return
+        return run('trust', async (send, update) => {
+          update({ pending: null })
+          const { intent, form, binding, probe } = pending
+          const answer = await send('trust', { binding, challenge: probe.challenge, fingerprint: probe.fingerprint })
+          if (answer.status !== 'trusted' || answer.fingerprint !== probe.fingerprint) throw problem('invalidResponse')
+          await complete(intent, form, binding, send, update)
+        })
+      },
+      reject() { if (!active) set({ pending: null, notice: feedback('trustedCancel') }) },
+      askRemove(row) { if (!active && state.loaded) set({ remove: row, result: null, notice: null }) },
+      unbind() {
+        const row = state.remove
+        if (!state.loaded || !row?.binding) return
+        return run('unbind', async (send, update) => {
+          const unbound = workspace((await send('unbind', { id: row.id, expected: row.binding })).workspace)
+          update({ rows: retain(unbound), remove: null, result: null, notice: feedback('removed', unbound.directory, 'success') })
+        })
+      },
+      open: row => state.loaded && run('open', (_send, _update, signal) => openWorkspace(row.id, signal)),
+    }
+  }
+
+  // A newly registered anchor also arrives through DSH's Workspace follow stream.
+  // Wait for its id before openWorkspace reads the Client catalog.
+  async function enter(ctx, id, signal) {
+    const source = ctx.workspaces.list
+    const present = () => source.getSnapshot().items.some(item => item.workspaceId === id)
+    if (!present()) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => finish(problem('sync')), 5000)
+        let stop = () => {}
+        function finish(error) { clearTimeout(timer); stop(); signal.removeEventListener('abort', abort); error ? reject(error) : resolve() }
+        function abort() { finish(signal.reason) }
+        function check() { if (present()) finish() }
+        stop = source.subscribe(check)
+        signal.addEventListener('abort', abort, { once: true })
+        if (signal.aborted) abort(); else check()
+      })
+    }
+    signal.throwIfAborted()
+    return ctx.uiWorkspace.openWorkspace(id)
+  }
+
+  const css = `
+.dsr-page{height:100%;min-height:0;box-sizing:border-box;padding:28px clamp(24px,4vw,48px) 48px;overflow:auto;color:var(--dsw-alias-label-primary);font:inherit;container-type:inline-size}
+html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
+.dsr-content{max-width:880px;margin:0 auto}.dsr-top,.dsr-actions,.dsr-row,.dsr-choices,.dsr-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.dsr-top,.dsr-row{justify-content:space-between;gap:14px}.dsr-top{margin:0 0 24px}.dsr-heading{margin:0;font:inherit;font-size:24px;font-weight:600;line-height:1.35;letter-spacing:-.02em}.dsr-sub,.dsr-hint,.dsr-empty,.dsr-path{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}.dsr-sub,.dsr-empty{font-size:14px;line-height:1.65;margin:5px 0 0}.dsr-hint,.dsr-path{font-size:12px;line-height:1.6}.dsr-path{display:block}.dsr-choices{gap:10px;margin:12px 0 30px}.dsr-section{font-size:15px;font-weight:600;margin:20px 0 12px}.dsr-row{border-top:1px solid var(--dsw-alias-border-l3);padding:14px 0}.dsr-id{min-width:0;flex:1 1 240px}.dsr-name{overflow-wrap:anywhere;font-size:14px;font-weight:550}.dsr-actions{gap:6px}.dsr-identity{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.dsr-type{font-size:12px;font-weight:400;color:var(--dsw-alias-label-tertiary);margin-left:8px}
+.dsr-btn,.dsr-field input,.dsr-field select{font:inherit;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2)}.dsr-btn{min-height:32px;padding:5px 12px;font-size:13px;cursor:pointer}.dsr-btn:disabled{opacity:.5;cursor:default}.dsr-primary{background:var(--dsw-alias-state-business-primary);border-color:transparent;color:var(--dsw-alias-label-on-color,var(--dsw-alias-bg-layer-2))}.dsr-danger,.dsr-error{color:var(--dsw-alias-state-error-primary)}.dsr-btn:focus-visible,.dsr-field :is(input,select):focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}@media(hover:hover){.dsr-btn:not(:disabled):not(.dsr-primary):hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dsr-form{max-width:720px}.dsr-field{display:flex;flex-direction:column;gap:5px;margin:0;min-width:0;font-size:13px}.dsr-field input,.dsr-field select{width:100%;min-width:0;height:36px;padding:5px 9px}.dsr-field input::placeholder{color:var(--dsw-alias-label-tertiary)}.dsr-rows{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}.dsr-wide{grid-column:1/-1}.dsr-buttons{margin-top:20px;gap:8px}.dsr-callout{padding:12px 16px;margin:16px 0;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);font-size:13px;line-height:1.55;overflow-wrap:anywhere}.dsr-callout dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:10px 0}.dsr-callout dd{margin:0;overflow-wrap:anywhere}.dsr-callout dt{color:var(--dsw-alias-label-secondary)}.dsr-callout p{margin:5px 0}.dsr-list{list-style:none;padding:0;margin:0}.dsr-btn svg{vertical-align:-2px;margin-right:6px}.dsr-back{margin-bottom:14px}
+@container(max-width:540px){.dsr-rows{grid-template-columns:minmax(0,1fr)}.dsr-top{align-items:flex-start}.dsr-heading{font-size:21px}}@media(max-width:767px){.dsr-page{padding-left:20px;padding-right:20px}}@media(pointer:coarse){.dsr-field input,.dsr-field select{font-size:16px}}`
+
+  function Icon({ size = 18 }) {
+    return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.65, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      h('rect', { x: 2.5, y: 4, width: 19, height: 15, rx: 3 }), h('path', { d: 'm6.5 8 3.5 3-3.5 3m6 0h4.5' }))
+  }
+  function button(text, click, opts = {}) {
+    return h('button', { type: 'button', onClick: click, ...opts, className: `dsr-btn ${opts.className || ''}` }, text)
+  }
+  function Feedback({ state, t, model }) {
+    const n = state.notice
+    if (!n) return null
+    const saved = state.result?.kind === 'save'
+    return h('div', { className: `dsr-callout${n.kind === 'error' ? ' dsr-error' : ''}`, role: n.kind === 'error' ? 'alert' : 'status' },
+      h('strong', null, t(n.key)), n.detail && h('div', { className: 'dsr-identity' }, n.detail),
+      state.result?.kind === 'test' && state.result.status.exists === false && h('p', null, t('absent')),
+      saved && n.kind === 'success' && h('p', null, state.result.tested ? `${t('reachable')} · ${state.result.tested}` : t('untested')),
+      saved && button(t('open'), () => model.open(state.result.row), { disabled: !!state.busy }))
+  }
+  function Trust({ pending, busy, model, t }) {
+    const summary = React.useRef(null)
+    const hintId = React.useId()
+    React.useEffect(() => { if (pending) summary.current?.focus() }, [pending])
+    if (!pending) return null
+    const p = pending.probe
+    return h('section', { className: 'dsr-callout', role: 'group', ref: summary, tabIndex: -1, 'aria-label': t('hostKey'), 'aria-describedby': hintId }, h('strong', null, t('hostKey')), h('p', { id: hintId }, t('verify')),
+      h('dl', null, h('dt', null, t('destination')), h('dd', null, `${p.host}:${p.port}`), h('dt', null, t('algorithm')), h('dd', null, p.algorithm),
+        h('dt', null, t('fingerprint')), h('dd', { className: 'dsr-identity' }, p.fingerprint)),
+      h('div', { className: 'dsr-actions' }, button(t('trust'), () => model.confirm(), { disabled: busy, className: 'dsr-primary' }),
+        button(t('reject'), () => model.reject(), { disabled: busy })))
+  }
+  function Form({ state, model, t, renderFactorySlot }) {
+    const d = state.form, busy = !!state.busy
+    const [picking, setPicking] = React.useState(false)
+    const pickerRef = React.useRef(null)
+    const existing = state.rows.find(row => row.id === d.id)
+    const wholeFilesystem = d.root.trim().startsWith('/') && d.root.trim().split('/').every(part => !part || part === '.')
+    const workspaceName = row => `${row.name || row.directory} · ${row.directory}`
+    function field(key, label, { hint, wide = false, ...props } = {}) {
+      return h('label', { className: `dsr-field${wide ? ' dsr-wide' : ''}` }, t(label), h('input', {
+        value: d[key], disabled: busy, name: key, autoComplete: 'off', spellCheck: false, ...props, onChange: e => model.field(key, e.target.value),
+      }), hint && h('span', { className: 'dsr-hint' }, t(hint)))
+    }
+    function choice(key, label, options, wide, hint) {
+      return h('label', { className: `dsr-field${wide ? ' dsr-wide' : ''}` }, t(label), h('select', {
+        value: d[key], disabled: busy, onChange: e => model.field(key, e.target.value),
+      }, options.map(([value, text]) => h('option', { key: value, value }, text))), hint && h('span', { className: 'dsr-hint' }, t(hint)))
+    }
+    return h('form', { noValidate: true, className: 'dsr-form', onSubmit: e => { e.preventDefault(); if (!e.nativeEvent?.isComposing) void model.submit('save') } },
+      h('div', { className: 'dsr-rows' },
+        d.kind === 'remote' && field('name', 'name', { hint: 'nameHint', placeholder: 'site-ops', wide: true, autoFocus: true }),
+        d.kind === 'local' && h('div', { className: 'dsr-wide' },
+          choice('id', 'workspace', [['', t('choose')], ...state.rows.filter(row => !row.binding && !row.error).map(row => [row.id, workspaceName(row)])], true),
+          typeof renderFactorySlot === 'function' && button(t('pick'), () => setPicking(true), { ref: pickerRef, disabled: busy, 'aria-haspopup': 'dialog' }),
+          typeof renderFactorySlot === 'function' && renderFactorySlot('workspace.picker', { open: picking, anchorRef: pickerRef, selectedId: d.id || undefined,
+            onPick: id => { setPicking(false); void model.choose(id) }, onClose: () => setPicking(false) })),
+        d.kind === 'edit' && h('div', { className: 'dsr-wide dsr-field' }, t('workspace'), h('code', { className: 'dsr-path' }, existing?.directory || d.id)),
+        choice('method', 'connection', [['direct', t('direct')], ['alias', t('alias')]], false),
+        field('host', d.method === 'alias' ? 'aliasField' : 'host', { placeholder: d.method === 'alias' ? 'staging-web' : 'staging.example.com', hint: d.method === 'alias' ? 'aliasHint' : null }),
+        d.method === 'direct' && field('user', 'user', { placeholder: t('userHint') }),
+        d.method === 'direct' && field('port', 'port', { type: 'number', min: 1, max: 65535, placeholder: '22' }),
+        d.method === 'direct' && field('key', 'key', { wide: true, placeholder: '~/.ssh/id_ed25519', hint: 'keyHint' }),
+        field('root', 'root', { wide: true, hint: d.mode === 'deploy' ? 'deployRootHint' : wholeFilesystem ? 'rootAll' : 'remoteRootHint', placeholder: d.mode === 'deploy' ? '/srv/site-deploy' : '/srv/site' }),
+        d.mode === 'deploy' && field('source', 'source', { hint: 'sourceHint', placeholder: 'dist' }),
+        field('service', 'service', { hint: 'serviceHint', placeholder: 'site.service', wide: d.mode !== 'deploy' })),
+      h(Trust, { pending: state.pending, busy, model, t }), h(Feedback, { state, model, t }),
+      h('div', { className: 'dsr-buttons' }, h('button', { className: 'dsr-btn dsr-primary', type: 'submit', disabled: busy || !!state.pending },
+        t(state.busy === 'save' ? 'saving' : state.busy === 'trust' ? 'busyTrust' : d.kind === 'remote' ? 'create' : 'save')),
+      button(t(state.busy === 'test' ? 'testing' : 'test'), () => model.submit('test'), { disabled: busy || !!state.pending }), button(t('cancel'), () => model.back(), { disabled: busy })))
+  }
+  function targetLabel(binding) {
+    const { host, remoteRoot, connection } = binding
+    const name = host.includes(':') ? `[${host}]` : host
+    const user = connection?.user ? `${connection.user}@` : ''
+    const port = connection?.port && connection.port !== 22 ? `:${connection.port}` : ''
+    return `${user}${name}${port} · ${remoteRoot}`
+  }
+  function Board({ state, model, t }) {
+    const rows = state.rows.filter(w => w.binding || w.error)
+    const disabled = !!state.busy || !state.loaded
+    return h(React.Fragment, null, h(Feedback, { state, model, t }),
+      h('div', { className: 'dsr-choices' }, button(t('local'), () => model.begin('local'), { className: 'dsr-primary', disabled: disabled || !state.loaded }),
+        button(t('remote'), () => model.begin('remote'), { disabled: disabled || !state.loaded })),
+      h('h2', { className: 'dsr-section' }, t('list')), !state.loaded && !state.notice && h('p', { className: 'dsr-hint', role: 'status' }, t('refreshing')),
+      state.loaded && !rows.length && h('p', { className: 'dsr-empty' }, t('empty')),
+      h('ul', { className: 'dsr-list' }, rows.map(row => h('li', { key: row.id, className: 'dsr-row' },
+        h('div', { className: 'dsr-id' }, h('strong', { className: 'dsr-name' }, row.name || row.directory), row.binding && h('span', { className: 'dsr-type' }, t(row.binding.mode === 'deploy' ? 'deployType' : 'remoteType')),
+          row.binding && h('div', { className: 'dsr-identity' }, targetLabel(row.binding)),
+          h('code', { className: 'dsr-path' }, row.directory), row.error && h('div', { role: 'alert', className: 'dsr-error' }, `${t('recordError')} · ${row.error}`)),
+        row.binding && state.remove?.id !== row.id && h('div', { className: 'dsr-actions' },
+          button(t('open'), () => model.open(row), { disabled }), button(t('edit'), () => model.begin('edit', row), { disabled }),
+          button(t('unbind'), () => model.askRemove(row), { disabled })),
+        state.remove?.id === row.id && h('div', { className: 'dsr-callout', role: 'group', 'aria-label': t('unbindTitle') }, h('strong', null, t('unbindTitle')),
+          h('p', null, t('unbindHint')), h('div', { className: 'dsr-actions' }, button(t('unbind'), () => model.unbind(), { disabled, className: 'dsr-danger' }),
+            button(t('cancel'), () => model.askRemove(null), { disabled })))))))
+  }
+  function Page({ t, openWorkspace, renderFactorySlot }) {
+    const model = React.useMemo(() => createModel(request, openWorkspace), [openWorkspace])
+    const state = React.useSyncExternalStore(model.subscribe, model.snapshot)
+    React.useEffect(() => { void model.load(); return model.stop }, [model])
+    const d = state.form, current = d?.kind || 'title'
+    return h('main', { className: 'dsr-page', 'aria-label': t('title') }, h('style', null, css), h('div', { className: 'dsr-content' },
+      d && button(t('back'), () => model.back(), { disabled: !!state.busy, className: 'dsr-back' }),
+      h('header', { className: 'dsr-top' }, h('div', null, h('h1', { className: 'dsr-heading' }, t(current)), h('p', { className: 'dsr-sub' }, t(d ? `${current}Intro` : 'intro'))),
+        !d && button(t(state.busy === 'refresh' ? 'refreshing' : state.busy === 'open' ? 'opening' : 'refresh'), () => model.load(), { disabled: !!state.busy })),
+      d ? h(Form, { state, model, t, renderFactorySlot }) : h(Board, { state, model, t })))
+  }
+  return {
+    inject: ['slots', 'locale', 'uiWorkspace', 'workspaces', 'remoteAccess'],
+    createModel,
+    apply(ctx) {
+      ctx.effect(() => ctx.locale.register(namespace, { zh, en }), 'dsh-ssh: workspace manager translations')
+      const t = ctx.locale.bind(namespace)
+      const openWorkspace = (id, signal) => enter(ctx, id, signal)
+      ctx.remoteAccess.whenAccess('workspace/create', function* () {
+        yield ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: panel, locale: namespace, inject: () => ({ openWorkspace }) }, Page))
+        yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: panel, order: 20, locale: namespace, label: () => t('title') }, Icon))
+      })
+    },
+  }
+}

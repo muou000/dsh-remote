@@ -56,6 +56,11 @@ test('registered surface is exact to the original session and unbinding revokes 
   await assert.rejects(call('ssh_deploy', exec), /纯远程/)
   await assert.rejects(call('ssh_status', { signal: exec.signal }), /DSH/)
   assert.equal((await call('ssh_binding', session(temp))).bound, false)
+  const privatePath = path.join(temp, 'keys', 'deploy-identity')
+  await bindWorkspace(project, { mode: 'deploy', host: 'app', remoteRoot: '/srv/demo', source: 'dist', connection: { user: 'deploy', port: 2222, identityFile: privatePath } }, { replace: true })
+  const visible = await call('ssh_binding', session(project))
+  assert.deepEqual(visible.connection, { user: 'deploy', port: 2222 })
+  assert.ok(!JSON.stringify(visible).includes('deploy-identity'))
   for (const { tool } of tools.values()) {
     assert.equal(tool.parameters.additionalProperties, false)
     assert.equal('host' in tool.parameters.properties, false)

@@ -1,8 +1,6 @@
 // Adapted from dsh-wsl-folder v1.1.1, MIT (copyright 2026 lvyuxin).
-// DSH loads exactly one browser factory, identified by the bundle's root package name.
-window.__ModuleLoader__.load({
-  id: 'dsh-ssh',
-  factory(require) {
+// Composed with the SSH workspace manager by scripts/build-client.mjs.
+export function createWslClient(require) {
     const React = require('react')
     const h = React.createElement
     const NS = 'dshSshWsl'
@@ -682,5 +680,4 @@ window.__ModuleLoader__.load({
         })
       },
     }
-  },
-})
+}

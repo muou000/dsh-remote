@@ -47,6 +47,21 @@ test('explicit binding modes, normalized roots, sources and services', () => {
   assert.throws(() => validateBinding({ ...remote, service: '--all' }), /service/)
 })
 
+test('direct connection accepts one normalized endpoint and local key paths only', () => {
+  const expected = { ...remote, host: 'test.example', connection: { port: 22 } }
+  assert.deepEqual(validateBinding({ ...remote, host: 'Test.Example', connection: {} }), expected)
+  assert.deepEqual(validateBinding({ ...remote, host: '[2001:0db8::1]', connection: {} }), { ...expected, host: '2001:db8::1' })
+  assert.deepEqual(validateBinding({ ...remote, host: 'MyAlias' }), { ...remote, host: 'MyAlias' })
+  assert.ok(path.isAbsolute(validateBinding({ ...remote, connection: { identityFile: '~/.ssh/test-key', user: 'build-user' } }).connection.identityFile))
+  for (const host of ['-q', 'host1,host2', '172.18.0.0/16', 'user@host', 'h\nother', 'x;cmd', 'h $(date)', 'host:2222', '[::1]:2222', 'fe80::1%zone']) {
+    assert.throws(() => validateBinding({ ...remote, host, connection: {} }), /host/)
+  }
+  for (const connection of [null, [], { port: 0 }, { port: 65536 }, { port: '22' }, { port: 2.1 }, { user: '-o' }, { user: 'name\n' },
+    { identityFile: 'relative' }, { identityFile: 'secret\nkey' }, { identityFile: '~/.ssh/%h' }, { password: 'disallowed' }, { args: ['-o', 'TrustAll=yes'] }]) {
+    assert.throws(() => validateBinding({ ...remote, connection }))
+  }
+})
+
 test('canonical workspace isolation and atomic publish with explicit replacement', async t => {
   const { root, data } = await setup(t)
   const first = path.join(root, 'first')

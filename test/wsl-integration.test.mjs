@@ -80,6 +80,7 @@ test('Windows and non-Windows wiring; enabling remote retains owner-only exact C
       assert.deepEqual(routes.get(`${ROUTE}/pick`).methods, ['POST'])
       assert.equal(routes.get(`${ROUTE}/pick`).requestBody, 'streaming')
       assert.equal(routes.get(`${ROUTE}/capabilities`).methods[0], 'GET')
+      assert.equal(routes.get(`${ROUTE}/capabilities`).requestBody, 'buffered')
     }
   }
 })

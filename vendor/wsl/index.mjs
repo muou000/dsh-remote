@@ -673,7 +673,7 @@ export function apply(ctx, config = {}) {
   const routes = createRoutes({ pickerKind: () => picker })
   for (const [key, route] of Object.entries(routes)) {
     ctx.connection.fetch.register({
-      path: `${ROUTE}/${key}`, methods: [route.method], requestBody: 'streaming',
+      path: `${ROUTE}/${key}`, methods: [route.method], requestBody: route.method === 'GET' ? 'buffered' : 'streaming',
       fetch: request => serve(request, route),
     })
   }

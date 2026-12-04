@@ -41,7 +41,7 @@ test('plan matches the archive sent, excludes credentials and removes the tempor
 test('a different target or changed contents invalidate preview before the transport runs', async t => {
   const root = await fixture(t)
   const { digest } = await previewArtifact(root, binding)
-  for (const target of [{ ...binding, host: 'other' }, { ...binding, remoteRoot: '/srv/new' }]) {
+  for (const target of [{ ...binding, host: 'other' }, { ...binding, remoteRoot: '/srv/new' }, { ...binding, connection: { user: 'ops', port: 2222 } }]) {
     await assert.rejects(withArtifact(root, target, digest, undefined, assert.fail), /预览不一致/)
   }
   await writeFile(path.join(root, 'dist', 'assets', 'hello world.txt'), 'later')

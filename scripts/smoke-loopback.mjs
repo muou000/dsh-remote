@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { registerSsh } from '../index.js'
+import { registerWorkspaceUi } from '../lib/workspace-ui.js'
+import { createSshClient } from '../client/ssh.js'
 import { bindRemoteAnchor, bindWorkspace } from '../lib/binding.js'
 import { createRemoteClient } from '../lib/remote.js'
 
@@ -113,9 +115,71 @@ try {
     assert.equal(read.text, content)
   }
   await assert.rejects(call(anchor, 'ssh_deploy', { action: 'preview' }), /纯远程/)
+  // Drive the actual management form actions through their Fetch handlers. SSH
+  // uses its own GUI-created pin, username, port and identity, with no SSH config.
+  const routes = new Map(), entries = new Map(), owners = []
+  const registry = {
+    list: () => [...entries.values()], get: id => entries.get(id),
+    async create(directory, title) {
+      const existing = this.list().find(item => item.path === directory)
+      if (existing) return existing
+      const row = { id: String(entries.size + 1), title, path: directory }
+      entries.set(row.id, row)
+      return row
+    },
+  }
+  registerWorkspaceUi({ workspaceRegistry: registry, effect: setup => owners.push(setup()),
+    connection: { fetch: { register: route => routes.set(route.path, route) } } })
+  const send = async (name, body, signal) => {
+    const route = routes.get(`/api/dsh-ssh/manage/${name}`)
+    const request = new Request(`http://localhost${route.path}`, { signal, method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: body && JSON.stringify(body) })
+    const response = await route.fetch(request)
+    const result = await response.json()
+    assert.ok(response.ok, JSON.stringify(result))
+    return result
+  }
+  const sessionIds = []
+  const form = createSshClient(() => ({})).createModel(send, async id => sessionIds.push(id))
+  try {
+    await form.load(); form.begin('remote')
+    const settings = { name: 'gui-ops', host: '127.0.0.1', port: String(port), user: 'smoke', key: identity, root: deployTarget }
+    for (const [key, value] of Object.entries(settings)) form.field(key, value)
+    await form.submit('test')
+    const expectedFingerprint = 'SHA256:' + createHash('sha256').update(utils.parseKey(hostKey.public).getPublicSSH()).digest('base64').replace(/=+$/, '')
+    assert.equal(form.snapshot().pending?.probe.fingerprint, expectedFingerprint, JSON.stringify(form.snapshot().notice))
+    await form.confirm()
+    assert.equal(form.snapshot().result?.status.current, previous, JSON.stringify(form.snapshot().notice))
+    await form.submit('save')
+    const row = form.snapshot().result?.row
+    assert.equal(row?.binding.connection.port, port, JSON.stringify(form.snapshot().notice))
+    await form.open(row); assert.deepEqual(sessionIds, [row.id])
+    assert.equal((await send('test', { binding: row.binding }, AbortSignal.timeout(60000))).status.current, previous)
+    const agentBinding = await call(row.directory, 'ssh_binding')
+    assert.equal(agentBinding.connection.user, 'smoke'); assert.equal(agentBinding.connection.identityFile, undefined)
+    form.askRemove(row); await form.unbind()
+    assert.equal((await call(row.directory, 'ssh_binding')).bound, false)
+
+    const guiProject = path.join(local, 'gui-project')
+    await mkdir(path.join(guiProject, 'dist'), { recursive: true })
+    await writeFile(path.join(guiProject, 'dist', 'gui.txt'), 'published from the workspace form')
+    const project = await registry.create(guiProject, 'GUI site')
+    await form.load(); form.begin('local'); await form.choose(project.id)
+    for (const [key, value] of Object.entries({ host: settings.host, user: settings.user, port: settings.port, key: identity, root: `${remoteTemp}/gui-site`, source: 'dist' })) form.field(key, value)
+    await form.submit('save')
+    assert.equal(form.snapshot().result?.row.id, project.id, JSON.stringify(form.snapshot().notice))
+    // The direct connection here uses just the information from the visual form.
+    const directTools = new Map()
+    registerSsh({ tools: { register: def => directTools.set(def.name, def) }, sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) } })
+    const directCall = (name, args) => directTools.get(name).execute(args, { agent: { session: { header: { cwd: guiProject } } }, signal: AbortSignal.timeout(60_000) })
+    const guiPlan = await directCall('ssh_deploy', { action: 'preview' })
+    assert.ok((await directCall('ssh_deploy', { action: 'apply', digest: guiPlan.digest })).release)
+    assert.equal((await directCall('ssh_ops', { action: 'read', path: 'current/gui.txt' })).text, 'published from the workspace form')
+  } finally { form.stop(); for (const stop of owners.reverse()) stop?.() }
+
   await writeFile(known, hostRecord(utils.generateKeyPairSync('ed25519').public))
   await assert.rejects(call(anchor, 'ssh_status'), /host key verification failed|remote host identification has changed/i)
-  console.log('PASS: OpenSSH key authentication, two releases, current switch, disk status, remote folder listing and file read, remote-only scope, changed host key rejection.')
+  console.log('PASS: OpenSSH key authentication, two releases, remote file read, changed host key rejection, visual configuration with verified fingerprint, session entry and unbind.')
 } finally {
   for (const client of clients) client.end()
   for (const child of children) child.kill()
