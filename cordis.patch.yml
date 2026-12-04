@@ -1,3 +1,11 @@
+# DSH Desktop does not expose its bundled Node on the host PATH. The worktree
+# allocator invokes Node through the local subprocess provider, so point it at
+# the packaged runtime when it is present and keep source launches portable.
+- id: worktree
+  name: '@deepseek-ai/dsh-experimental-worktree'
+  config:
+    nodeCommand: !!js "(() => { const path = process.getBuiltinModule('node:path'); const fs = process.getBuiltinModule('node:fs'); const candidate = process.platform === 'win32' && process.resourcesPath ? path.join(process.resourcesPath, 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe') : ''; return candidate && fs.existsSync(candidate) ? candidate : process.execPath })()"
+
 - insert:
     - id: dsh-ssh
       name: dsh-ssh
