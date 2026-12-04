@@ -67,6 +67,25 @@ test('the add form selects a registered project, tests an alias and saves a comp
   assert.deepEqual(opened, [local.id])
 })
 
+test('a local binding can copy an existing remote workspace connection', async () => {
+  const source = { ...anchor, binding: { mode: 'remote', host: 'edge.example', remoteRoot: '/srv', connection: { auth: 'password', user: 'ops', port: 2222 } } }
+  const { model, calls } = await scenario({
+    workspaces: () => ({ workspaces: [local, source] }),
+    probe: () => ({ status: 'trusted' }),
+    test: () => ({ status: { hostname: 'edge.example' } }),
+    bind: args => ({ workspace: { ...local, binding: args.binding } }),
+  })
+  model.begin('local')
+  await model.choose(local.id)
+  model.reuse(source.id)
+  assert.equal(model.snapshot().form.mode, 'remote')
+  assert.equal(model.snapshot().form.host, 'edge.example')
+  await model.submit('test')
+  assert.deepEqual(calls.at(-1), { action: 'test', body: { binding: source.binding, reuseFrom: source.id } })
+  await model.submit('save')
+  assert.deepEqual(calls.at(-1), { action: 'bind', body: { id: local.id, expected: null, binding: source.binding, reuseFrom: source.id } })
+})
+
 test('direct first use displays a challenge; targeted confirmation precedes creating a remote workspace', async () => {
   const { model, calls } = await scenario({ probe: () => observed, trust: () => ({ ...observed, status: 'trusted' }), remote: args => ({ workspace: { ...anchor, binding: args.binding } }) })
   model.begin('remote')

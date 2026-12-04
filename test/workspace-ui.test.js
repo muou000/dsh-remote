@@ -91,6 +91,29 @@ test('registered workspace binding is optimistic, serialized, scoped by id and s
   assert.equal(await getBinding(local), null)
 })
 
+test('a local workspace can reuse a remote workspace binding and its saved password', async t => {
+  const records = new Map()
+  const store = {
+    readRecord: async key => records.get(key),
+    modifyRecord: async (key, fn) => { const value = await fn(records.get(key)); records.set(key, value); return value },
+    deleteRecord: async key => { records.delete(key) },
+  }
+  let inspectedPassword
+  const { call, local, workspace, root, registry } = await fixture(t, {
+    inspect: async (_binding, { password }) => { inspectedPassword = password; return { ok: true } },
+  }, store)
+  const remoteDirectory = path.join(root, 'remote')
+  await mkdir(remoteDirectory)
+  const remote = await registry.create(remoteDirectory, 'Remote')
+  const binding = { mode: 'remote', host: 'staging', remoteRoot: '/srv', connection: { auth: 'password', user: 'ops', port: 22 } }
+  assert.equal((await call('bind', { id: remote.id, expected: null, binding, password: 'shared-secret' })).status, 200)
+  const reused = await call('bind', { id: workspace.id, expected: null, binding, reuseFrom: remote.id })
+  assert.equal(reused.status, 200, JSON.stringify(await reused.clone().json()))
+  assert.equal((await call('test', { binding, reuseFrom: remote.id })).status, 200)
+  assert.equal(inspectedPassword, 'shared-secret')
+  assert.deepEqual(await getBinding(local), binding)
+})
+
 test('creating a remote workspace registers a canonical anchor and a repeated request reuses it', async t => {
   const { root, call, registry } = await fixture(t)
   const input = { name: 'staging-ops', binding: ops }

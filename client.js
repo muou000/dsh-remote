@@ -20,6 +20,8 @@ window.__ModuleLoader__.load({
     remoteIntro: 'DSH 会为服务器创建本地会话入口，远程文件通过 SSH 按需读取。',
     editIntro: '保存后，此工作区内的 SSH 工具将使用新的连接设置。',
     workspace: '本地工作区', pick: '选择或添加工作区', choose: '请选择工作区',
+    mode: '用途', deployMode: '本地部署', remoteMode: '远程运维',
+    reuse: '复用已有工作区', reuseNone: '手动填写连接', reuseHint: '选择已有 SSH 工作区，自动带入主机、认证、远程目录和服务设置。',
     name: '工作区名称', nameHint: '用于命名本地会话入口；支持字母、数字、点、下划线和短横线。',
     connection: '连接方式', direct: '主机地址', alias: 'OpenSSH 配置别名',
     host: '主机地址', aliasField: '主机别名', aliasHint: '使用 DSH 主机账户的 OpenSSH 配置、密钥和已信任主机记录。',
@@ -59,6 +61,8 @@ window.__ModuleLoader__.load({
     remoteIntro: 'DSH creates a local entry for server sessions. Remote files are read over SSH on demand.',
     editIntro: 'After saving, SSH tools in this workspace will use the updated connection settings.',
     workspace: 'Local workspace', pick: 'Choose or add a workspace', choose: 'Choose a workspace',
+    mode: 'Purpose', deployMode: 'Local deployment', remoteMode: 'Remote operations',
+    reuse: 'Reuse existing workspace', reuseNone: 'Enter connection manually', reuseHint: 'Choose an existing SSH workspace to fill its host, authentication, remote directory and service settings.',
     name: 'Workspace name', nameHint: 'Names the local session directory. Use letters, numbers, dots, underscores or hyphens.',
     connection: 'Connection method', direct: 'Host address', alias: 'OpenSSH config alias',
     host: 'Host address', aliasField: 'Host alias', aliasHint: 'Use the DSH host account’s OpenSSH configuration, keys and trusted host records.',
@@ -116,7 +120,7 @@ window.__ModuleLoader__.load({
       method: b && !b.connection ? 'alias' : 'direct', host: b?.host ?? '', root: b?.remoteRoot ?? '',
       user: b?.connection?.user ?? '', port: String(b?.connection?.port ?? ''), key: b?.connection?.identityFile ?? '',
       auth: b?.connection?.auth === 'password' ? 'password' : 'key',
-      name: '', source: b?.source ?? 'dist', service: b?.service ?? '',
+      name: '', source: b?.source ?? 'dist', service: b?.service ?? '', reuseFrom: '',
     }
   }
 
@@ -163,7 +167,7 @@ window.__ModuleLoader__.load({
       return ['remote', { name, binding }]
     }
     if (!d.id) throw problem('selectWorkspace')
-    return ['bind', { id: d.id, binding, expected: d.original }]
+    return ['bind', { id: d.id, binding, expected: d.original, ...(d.reuseFrom ? { reuseFrom: d.reuseFrom } : {}) }]
   }
 
   function workspace(value) {
@@ -196,6 +200,7 @@ window.__ModuleLoader__.load({
     function passwordArgs(form, binding, action) {
       if (binding.connection?.auth !== 'password') return {}
       if (enteredPassword !== '') return { password: enteredPassword }
+      if (form.reuseFrom) return { reuseFrom: form.reuseFrom }
       if (!canKeepPassword(form)) throw problem('passwordRequired')
       return action === 'test' ? { id: form.id, expected: form.original } : {}
     }
@@ -278,10 +283,30 @@ window.__ModuleLoader__.load({
       field(key, value) {
         if (key === 'password') return password(value)
         const draft = state.form
-        if (active || !draft || !['id', 'method', 'auth', 'host', 'user', 'port', 'key', 'name', 'root', 'source', 'service'].includes(key)) return
+        if (active || !draft || !['id', 'mode', 'method', 'auth', 'host', 'user', 'port', 'key', 'name', 'root', 'source', 'service'].includes(key)) return
         if (key === 'id' && draft.kind !== 'local') return
-        if (value !== draft[key] && ['id', 'method', 'auth', 'host', 'user', 'port', 'name'].includes(key)) clearPassword()
+        if (value !== draft[key] && ['id', 'method', 'auth', 'host', 'user', 'port', 'key', 'name'].includes(key)) {
+          clearPassword()
+          const next = { ...draft, [key]: value }
+          if (['method', 'auth', 'host', 'user', 'port', 'key'].includes(key)) next.reuseFrom = ''
+          set({ form: next, pending: null, tested: null, notice: null, result: null })
+          return
+        }
         set({ form: { ...draft, [key]: value }, pending: null, tested: null, notice: null, result: null })
+      },
+      reuse(id) {
+        const draft = state.form
+        if (active || !draft || draft.kind !== 'local') return
+        const source = state.rows.find(row => row.id === id)
+        if (!id) {
+          clearPassword()
+          set({ form: { ...draft, reuseFrom: '' }, pending: null, tested: null, notice: null, result: null })
+          return
+        }
+        if (!source?.binding || source.error) return
+        const copied = draftFor('local', source)
+        clearPassword()
+        set({ form: { ...draft, ...copied, kind: draft.kind, id: draft.id, original: draft.original, reuseFrom: id }, pending: null, tested: null, notice: null, result: null })
       },
       choose(id) {
         if (active || state.form?.kind !== 'local') return
@@ -301,8 +326,9 @@ window.__ModuleLoader__.load({
         if (!state.loaded || !form || state.pending || !['test', 'save'].includes(intent)) return
         return run(intent, async (send, update) => {
           const binding = bindingOf(form)
-          if (binding.connection?.auth === 'password' && (enteredPassword || !canKeepPassword(form)) && globalThis.isSecureContext === false) throw problem('securePassword')
-          if (binding.connection?.auth === 'password' && !enteredPassword && !canKeepPassword(form)) throw problem('passwordRequired')
+          const canReusePassword = !!form.reuseFrom
+          if (binding.connection?.auth === 'password' && (enteredPassword || (!canKeepPassword(form) && !canReusePassword)) && globalThis.isSecureContext === false) throw problem('securePassword')
+          if (binding.connection?.auth === 'password' && !enteredPassword && !canKeepPassword(form) && !canReusePassword) throw problem('passwordRequired')
           if (intent === 'save') saveArgs(form, binding)
           update(intent === 'test' ? { result: null, tested: null } : { result: null })
           if (binding.connection) {
@@ -414,7 +440,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
     }
     function choice(key, label, options, wide, hint) {
       return h('label', { className: `dsr-field${wide ? ' dsr-wide' : ''}` }, t(label), h('select', {
-        value: d[key], disabled: busy, onChange: e => model.field(key, e.target.value),
+        value: d[key], disabled: busy, onChange: e => key === 'reuseFrom' ? model.reuse(e.target.value) : model.field(key, e.target.value),
       }, options.map(([value, text]) => h('option', { key: value, value }, text))), hint && h('span', { className: 'dsr-hint' }, t(hint)))
     }
     return h('form', { noValidate: true, className: 'dsr-form', onSubmit: e => { e.preventDefault(); if (!e.nativeEvent?.isComposing) void model.submit('save') } },
@@ -425,7 +451,9 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
           typeof renderFactorySlot === 'function' && button(t('pick'), () => setPicking(true), { ref: pickerRef, disabled: busy, 'aria-haspopup': 'dialog' }),
           typeof renderFactorySlot === 'function' && renderFactorySlot('workspace.picker', { open: picking, anchorRef: pickerRef, selectedId: d.id || undefined,
             onPick: id => { setPicking(false); void model.choose(id) }, onClose: () => setPicking(false) })),
-        d.kind === 'edit' && h('div', { className: 'dsr-wide dsr-field' }, t('workspace'), h('code', { className: 'dsr-path' }, existing?.directory || d.id)),
+        d.kind === 'local' && choice('mode', 'mode', [['deploy', t('deployMode')], ['remote', t('remoteMode')]], false),
+         d.kind === 'local' && choice('reuseFrom', 'reuse', [['', t('reuseNone')], ...state.rows.filter(row => row.binding && !row.error).map(row => [row.id, workspaceName(row)])], true, 'reuseHint'),
+         d.kind === 'edit' && h('div', { className: 'dsr-wide dsr-field' }, t('workspace'), h('code', { className: 'dsr-path' }, existing?.directory || d.id)),
         choice('method', 'connection', [['direct', t('direct')], ['alias', t('alias')]], false),
         field('host', d.method === 'alias' ? 'aliasField' : 'host', { placeholder: d.method === 'alias' ? 'staging-web' : 'staging.example.com', hint: d.method === 'alias' ? 'aliasHint' : null }),
         d.method === 'direct' && choice('auth', 'auth', [['key', t('keyAuth')], ['password', t('passwordAuth')]], true),
