@@ -38,18 +38,18 @@ async function main([command, ...args]) {
     return
   }
   if (command === 'unbind') {
-    await unbindWorkspace(values.workspace ?? process.cwd())
+    await unbindWorkspace(values.workspace ?? process.cwd(), { fromCli: true })
     return
   }
   const value = { host: values.host, remoteRoot: values['remote-root'], service: values.service }
   if (command === 'remote') {
     if (positionals.length !== 1) throw new Error('remote requires exactly one workspace name')
-    console.log(await bindRemoteAnchor(positionals[0], value, { replace: values.replace }))
+    console.log(await bindRemoteAnchor(positionals[0], value, { replace: values.replace, fromCli: true }))
     return
   }
   if (!values.workspace) throw new Error('bind requires --workspace EXISTING')
   if (values.source !== undefined) value.source = values.source
-  console.log(JSON.stringify(await bindWorkspace(values.workspace, { ...value, mode: values.mode }, { replace: values.replace }), null, 2))
+  console.log(JSON.stringify(await bindWorkspace(values.workspace, { ...value, mode: values.mode }, { replace: values.replace, fromCli: true }), null, 2))
 }
 
 main(process.argv.slice(2)).catch(err => {

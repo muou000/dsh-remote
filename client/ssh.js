@@ -19,8 +19,13 @@ export function createSshClient(require) {
     name: '工作区名称', nameHint: '用于命名本地会话入口；支持字母、数字、点、下划线和短横线。',
     connection: '连接方式', direct: '主机地址', alias: 'OpenSSH 配置别名',
     host: '主机地址', aliasField: '主机别名', aliasHint: '使用 DSH 主机账户的 OpenSSH 配置、密钥和已信任主机记录。',
+    auth: '认证方式', keyAuth: '密钥 / SSH agent', passwordAuth: '密码', password: 'SSH 登录密码', passwordUser: 'SSH 用户名',
     user: 'SSH 用户名（可选）', userHint: '默认 SSH 用户', port: 'SSH 端口', key: '私钥文件路径（可选）',
-    keyHint: '填写 DSH 主机上的路径；留空使用 SSH agent 或默认密钥。',
+    keyHint: '使用与服务器公钥配对的本机私钥；留空使用 SSH agent 或默认密钥。加密私钥请先在 SSH agent 中解锁。',
+    passwordHint: '测试时仅用于本次连接。保存绑定后，密码由本机 DSH 凭据服务管理。', passwordTrust: '核实并信任此主机后，再继续密码登录或保存。',
+    keepPassword: '留空继续使用此工作区已保存的密码，输入新密码可更换。',
+    passwordRequired: '请输入 SSH 登录密码。', passwordUserRequired: '密码登录需要 SSH 用户名。',
+    securePassword: '请通过 HTTPS 或在 DSH 主机使用 localhost 打开页面，再提交 SSH 密码。',
     root: '远程目录', deployRootHint: '首次发布需要一个专用空目录，或可由 SSH 用户创建的路径。',
     remoteRootHint: '用绝对路径限定 Agent 可以浏览的范围。', rootAll: '选择 / 将允许 Agent 浏览该账户可读取的整个服务器文件系统。', source: '本地产物目录',
     sourceHint: '相对于本地工作区的构建目录，例如 dist。', service: 'systemd 用户服务（可选）',
@@ -53,8 +58,13 @@ export function createSshClient(require) {
     name: 'Workspace name', nameHint: 'Names the local session directory. Use letters, numbers, dots, underscores or hyphens.',
     connection: 'Connection method', direct: 'Host address', alias: 'OpenSSH config alias',
     host: 'Host address', aliasField: 'Host alias', aliasHint: 'Use the DSH host account’s OpenSSH configuration, keys and trusted host records.',
+    auth: 'Authentication', keyAuth: 'Key / SSH agent', passwordAuth: 'Password', password: 'SSH login password', passwordUser: 'SSH username',
     user: 'SSH user (optional)', userHint: 'Default SSH user', port: 'SSH port', key: 'Private key file path (optional)',
-    keyHint: 'A path on the DSH host. Leave blank to use the SSH agent or default keys.',
+    keyHint: 'Use the local private key paired with the server’s authorized public key. Leave blank for the SSH agent or default keys. Unlock encrypted keys in the SSH agent first.',
+    passwordHint: 'Testing uses this password for one connection. Saving stores it in the DSH Host credential service.', passwordTrust: 'Verify and trust this host before continuing with password login or saving the binding.',
+    keepPassword: 'Leave blank to keep this workspace’s saved password, or enter a replacement.',
+    passwordRequired: 'Enter the SSH login password.', passwordUserRequired: 'Enter the SSH username for password authentication.',
+    securePassword: 'Open DSH over HTTPS or on localhost on the DSH host to submit an SSH password.',
     root: 'Remote directory', deployRootHint: 'First deployment needs a dedicated empty directory or a path the SSH user can create.',
     remoteRootHint: 'An absolute path defining where the agent can browse.', rootAll: 'Choosing / lets the agent browse the entire server filesystem readable by this SSH account.', source: 'Build directory',
     sourceHint: 'A build directory relative to the local workspace, such as dist.', service: 'systemd user service (optional)',
@@ -77,7 +87,9 @@ export function createSshClient(require) {
 
   function problem(key, detail = '') { return Object.assign(new Error(detail), { uiKey: key }) }
   async function request(action, body, signal) {
+    if (body?.password !== undefined && globalThis.isSecureContext === false) throw problem('securePassword')
     const options = { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]) }
+    if (body?.password !== undefined) options.redirect = 'error'
     if (body !== undefined) {
       options.headers = { 'content-type': 'application/json' }
       options.body = JSON.stringify(body)
@@ -99,8 +111,16 @@ export function createSshClient(require) {
       kind, id: row?.id ?? '', original: b ?? null, mode: b?.mode ?? (kind === 'remote' ? 'remote' : 'deploy'),
       method: b && !b.connection ? 'alias' : 'direct', host: b?.host ?? '', root: b?.remoteRoot ?? '',
       user: b?.connection?.user ?? '', port: String(b?.connection?.port ?? ''), key: b?.connection?.identityFile ?? '',
+      auth: b?.connection?.auth === 'password' ? 'password' : 'key',
       name: '', source: b?.source ?? 'dist', service: b?.service ?? '',
     }
+  }
+
+  function canKeepPassword(d) {
+    const b = d.original
+    return d.kind === 'edit' && d.method === 'direct' && d.auth === 'password' && b?.connection?.auth === 'password'
+      && b.host.toLowerCase() === d.host.trim().toLowerCase() && (b.connection.port ?? 22) === Number(d.port.trim() || 22)
+      && b.connection.user === d.user.trim()
   }
 
   function bindingOf(d) {
@@ -118,10 +138,15 @@ export function createSshClient(require) {
     if (d.method === 'direct') {
       const connection = {}, port = d.port.trim(), key = d.key.trim()
       if (port && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)) throw problem('invalidPort')
-      if (key && !/^(?:~\/|\/|[a-z]:[\\/]|\\\\)/i.test(key)) throw problem('invalidKey')
       if (port) connection.port = Number(port)
-      if (key) connection.identityFile = key
       if (d.user.trim()) connection.user = d.user.trim()
+      if (d.auth === 'password') {
+        if (!connection.user) throw problem('passwordUserRequired')
+        connection.auth = 'password'
+      } else if (key) {
+        if (!/^(?:~\/|\/|[a-z]:[\\/]|\\\\)/i.test(key)) throw problem('invalidKey')
+        connection.identityFile = key
+      }
       binding.connection = connection
     }
     return binding
@@ -153,6 +178,23 @@ export function createSshClient(require) {
   function createModel(call = request, openWorkspace) {
     let state = { rows: [], loaded: false, busy: '', form: null, pending: null, remove: null, notice: null, result: null, tested: null }
     let active
+    let enteredPassword = ''
+    let passwordInputKey = 0
+    function clearPassword() {
+      enteredPassword = ''
+      passwordInputKey++ // remount the uncontrolled input to clear the DOM as well
+    }
+    function password(value) {
+      if (active || state.form?.method !== 'direct' || state.form.auth !== 'password' || typeof value !== 'string') return
+      enteredPassword = value
+      set({ pending: null, tested: null, result: null, notice: null })
+    }
+    function passwordArgs(form, binding, action) {
+      if (binding.connection?.auth !== 'password') return {}
+      if (enteredPassword !== '') return { password: enteredPassword }
+      if (!canKeepPassword(form)) throw problem('passwordRequired')
+      return action === 'test' ? { id: form.id, expected: form.original } : {}
+    }
     const listeners = new Set()
     function set(patch) {
       state = { ...state, ...patch }
@@ -178,7 +220,9 @@ export function createSshClient(require) {
           const key = err.uiKey || (busy === 'refresh' ? 'loadError' : 'failed')
           const invalidated = key === 'forbidden' || err.catalogUnavailable
             ? { rows: [], loaded: false, form: null, remove: null, pending: null, result: null, tested: null } : {}
-          set({ ...invalidated, notice: feedback(key, err.message, 'error') })
+          const detail = enteredPassword && String(err.message).includes(enteredPassword) ? '' : err.message
+          if (invalidated.form === null) clearPassword()
+          set({ ...invalidated, notice: feedback(key, detail, 'error') })
         }
       } finally {
         if (active === life) { active = undefined; set({ busy: '' }) }
@@ -200,31 +244,45 @@ export function createSshClient(require) {
     }
     async function complete(intent, form, binding, send, update) {
       if (intent === 'test') {
-        const { status } = await send('test', { binding })
+        const { status } = await send('test', { binding, ...passwordArgs(form, binding, 'test') })
         if (!status || typeof status !== 'object') throw problem('invalidResponse')
-        update({ tested: { form, name: status.hostname || binding.host }, result: { kind: 'test', status }, notice: feedback('reachable', status.hostname || binding.host, 'success') })
+        const summary = { hostname: status.hostname, exists: status.exists, current: status.current }
+        update({ tested: { form, name: status.hostname || binding.host }, result: { kind: 'test', status: summary }, notice: feedback('reachable', status.hostname || binding.host, 'success') })
         return
       }
       const [action, args] = saveArgs(form, binding)
-      const row = workspace((await send(action, args)).workspace)
+      const row = workspace((await send(action, { ...args, ...passwordArgs(form, binding, action) })).workspace)
+      clearPassword()
       update({ rows: retain(row), form: null, pending: null, result: { kind: 'save', row, tested: state.tested?.form === form ? state.tested.name : null }, tested: null, notice: feedback(action === 'remote' ? 'created' : 'saved', row.directory, 'success') })
     }
     return {
       snapshot: () => state,
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
-      stop() { active?.abort(); active = undefined; set({ busy: '', pending: null }) },
+      password, passwordInputKey: () => passwordInputKey,
+      stop() { active?.abort(); active = undefined; clearPassword(); set({ busy: '', pending: null, tested: null }) },
       load: () => run('refresh', async (send, update) => update({ rows: await rowsFrom(send), loaded: true })),
       begin(kind, row) {
         if (active || !state.loaded || (kind === 'edit' && !row?.binding)) return
+        clearPassword()
         set({ form: draftFor(kind, row), tested: null, result: null, pending: null, remove: null, notice: null })
       },
-      back() { if (!active) set({ form: null, result: null, pending: null, remove: null, notice: null }) },
+      back() {
+        if (active) return
+        clearPassword()
+        set({ form: null, tested: null, result: null, pending: null, remove: null, notice: null })
+      },
       field(key, value) {
-        if (!active && state.form) set({ form: { ...state.form, [key]: value }, pending: null, tested: null, notice: null, result: null })
+        if (key === 'password') return password(value)
+        const draft = state.form
+        if (active || !draft || !['id', 'method', 'auth', 'host', 'user', 'port', 'key', 'name', 'root', 'source', 'service'].includes(key)) return
+        if (key === 'id' && draft.kind !== 'local') return
+        if (value !== draft[key] && ['id', 'method', 'auth', 'host', 'user', 'port', 'name'].includes(key)) clearPassword()
+        set({ form: { ...draft, [key]: value }, pending: null, tested: null, notice: null, result: null })
       },
       choose(id) {
         if (active || state.form?.kind !== 'local') return
-        set({ form: { ...state.form, id: '' }, pending: null, result: null })
+        clearPassword()
+        set({ form: { ...state.form, id: '' }, pending: null, result: null, tested: null })
         return run('refresh', async (send, update) => {
           const rows = await rowsFrom(send)
           update({ rows, loaded: true })
@@ -239,6 +297,8 @@ export function createSshClient(require) {
         if (!state.loaded || !form || state.pending || !['test', 'save'].includes(intent)) return
         return run(intent, async (send, update) => {
           const binding = bindingOf(form)
+          if (binding.connection?.auth === 'password' && (enteredPassword || !canKeepPassword(form)) && globalThis.isSecureContext === false) throw problem('securePassword')
+          if (binding.connection?.auth === 'password' && !enteredPassword && !canKeepPassword(form)) throw problem('passwordRequired')
           if (intent === 'save') saveArgs(form, binding)
           update(intent === 'test' ? { result: null, tested: null } : { result: null })
           if (binding.connection) {
@@ -259,7 +319,11 @@ export function createSshClient(require) {
           await complete(intent, form, binding, send, update)
         })
       },
-      reject() { if (!active) set({ pending: null, notice: feedback('trustedCancel') }) },
+      reject() {
+        if (active) return
+        clearPassword()
+        set({ pending: null, tested: null, result: null, notice: feedback('trustedCancel') })
+      },
       askRemove(row) { if (!active && state.loaded) set({ remove: row, result: null, notice: null }) },
       unbind() {
         const row = state.remove
@@ -328,6 +392,7 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
     return h('section', { className: 'dsr-callout', role: 'group', ref: summary, tabIndex: -1, 'aria-label': t('hostKey'), 'aria-describedby': hintId }, h('strong', null, t('hostKey')), h('p', { id: hintId }, t('verify')),
       h('dl', null, h('dt', null, t('destination')), h('dd', null, `${p.host}:${p.port}`), h('dt', null, t('algorithm')), h('dd', null, p.algorithm),
         h('dt', null, t('fingerprint')), h('dd', { className: 'dsr-identity' }, p.fingerprint)),
+      pending.binding.connection?.auth === 'password' && h('p', null, t('passwordTrust')),
       h('div', { className: 'dsr-actions' }, button(t('trust'), () => model.confirm(), { disabled: busy, className: 'dsr-primary' }),
         button(t('reject'), () => model.reject(), { disabled: busy })))
   }
@@ -359,12 +424,18 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
         d.kind === 'edit' && h('div', { className: 'dsr-wide dsr-field' }, t('workspace'), h('code', { className: 'dsr-path' }, existing?.directory || d.id)),
         choice('method', 'connection', [['direct', t('direct')], ['alias', t('alias')]], false),
         field('host', d.method === 'alias' ? 'aliasField' : 'host', { placeholder: d.method === 'alias' ? 'staging-web' : 'staging.example.com', hint: d.method === 'alias' ? 'aliasHint' : null }),
-        d.method === 'direct' && field('user', 'user', { placeholder: t('userHint') }),
+        d.method === 'direct' && choice('auth', 'auth', [['key', t('keyAuth')], ['password', t('passwordAuth')]], true),
+        d.method === 'direct' && field('user', d.auth === 'password' ? 'passwordUser' : 'user', { required: d.auth === 'password', placeholder: d.auth === 'password' ? 'deploy' : t('userHint') }),
         d.method === 'direct' && field('port', 'port', { type: 'number', min: 1, max: 65535, placeholder: '22' }),
-        d.method === 'direct' && field('key', 'key', { wide: true, placeholder: '~/.ssh/id_ed25519', hint: 'keyHint' }),
+        d.method === 'direct' && d.auth !== 'password' && field('key', 'key', { wide: true, placeholder: '~/.ssh/id_ed25519', hint: 'keyHint' }),
         field('root', 'root', { wide: true, hint: d.mode === 'deploy' ? 'deployRootHint' : wholeFilesystem ? 'rootAll' : 'remoteRootHint', placeholder: d.mode === 'deploy' ? '/srv/site-deploy' : '/srv/site' }),
         d.mode === 'deploy' && field('source', 'source', { hint: 'sourceHint', placeholder: 'dist' }),
-        field('service', 'service', { hint: 'serviceHint', placeholder: 'site.service', wide: d.mode !== 'deploy' })),
+        field('service', 'service', { hint: 'serviceHint', placeholder: 'site.service', wide: d.mode !== 'deploy' }),
+        d.method === 'direct' && d.auth === 'password' && h('label', { className: 'dsr-field dsr-wide' }, t('password'),
+          h('input', { type: 'password', key: model.passwordInputKey(), defaultValue: '', required: !canKeepPassword(d), disabled: busy,
+            autoComplete: 'off', spellCheck: false, onChange: e => model.password(e.target.value) }),
+          canKeepPassword(d) && h('span', { className: 'dsr-hint' }, t('keepPassword')),
+          h('span', { className: 'dsr-hint' }, t('passwordHint')))),
       h(Trust, { pending: state.pending, busy, model, t }), h(Feedback, { state, model, t }),
       h('div', { className: 'dsr-buttons' }, h('button', { className: 'dsr-btn dsr-primary', type: 'submit', disabled: busy || !!state.pending },
         t(state.busy === 'save' ? 'saving' : state.busy === 'trust' ? 'busyTrust' : d.kind === 'remote' ? 'create' : 'save')),

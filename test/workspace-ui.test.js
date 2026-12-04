@@ -10,7 +10,7 @@ const deploy = { mode: 'deploy', host: 'staging', remoteRoot: '/srv/site', sourc
 const ops = { mode: 'remote', host: 'staging', remoteRoot: '/srv' }
 const base = 'http://localhost/api/dsh-ssh/manage/'
 
-async function fixture(t, overrides) {
+async function fixture(t, overrides, credentials) {
   const root = await mkdtemp(path.join(tmpdir(), 'dsh-ssh-gui-'))
   const previous = process.env.DSH_SSH_DATA_DIR
   process.env.DSH_SSH_DATA_DIR = path.join(root, 'store')
@@ -37,7 +37,7 @@ async function fixture(t, overrides) {
   const workspace = await registry.create(local, 'Project')
   const routes = new Map()
   const ctx = {
-    workspaceRegistry: registry,
+    workspaceRegistry: registry, credentials,
     effect: setup => disposers.push(setup()),
     connection: { fetch: { register(rule) { routes.set(rule.path.split('/').at(-1), rule) } } },
   }
@@ -146,6 +146,26 @@ test('connection, probe, trust and cancellation use the same validated form bind
   await failed(call('trust', { binding: ops }), 400, 'bad-request')
   await failed(call('test', { binding: { ...ops, host: '-p22' } }), 400, 'invalid-binding')
   assert.deepEqual(calls, [ops])
+})
+
+test('saved-password tests are bound to the current workspace and endpoint, and failed cleanup is retryable', async t => {
+  const records = new Map()
+  const store = { readRecord: async k => records.get(k), modifyRecord: async (k, fn) => { const v = await fn(records.get(k)); records.set(k, v); return v }, deleteRecord: async k => { records.delete(k) } }
+  const { workspace, call, local } = await fixture(t, { inspect: async (_b, { password }) => ({ ok: password === 'demo-secret' }) }, store)
+  const b = { ...ops, connection: { port: 22, user: 'ops', auth: 'password' } }, id = workspace.id
+  await failed(call('bind', { id, expected: null, binding: b }), 400, 'password-required')
+  assert.equal(await getBinding(local), null)
+  assert.equal((await call('bind', { id, expected: null, binding: b, password: 'demo-secret' })).status, 200)
+  const result = await (await call('test', { id, expected: b, binding: b })).json()
+  assert.deepEqual(result, { status: { ok: true } })
+  await failed(call('test', { id, expected: b, binding: { ...b, host: 'another' } }), 409, 'password-scope')
+  const remove = store.deleteRecord
+  store.deleteRecord = () => { throw new Error('store temporarily unavailable') }
+  await failed(call('unbind', { id, expected: b }), 500, 'operation-failed')
+  assert.deepEqual(await getBinding(local), b)
+  store.deleteRecord = remove
+  assert.equal((await call('unbind', { id, expected: b })).status, 200)
+  assert.equal(records.size, 0)
 })
 
 test('disconnecting a test request cancels the active remote inspection', async t => {

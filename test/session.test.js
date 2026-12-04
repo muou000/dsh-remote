@@ -71,6 +71,17 @@ test('registered surface is exact to the original session and unbinding revokes 
   assert.deepEqual(calls, ['ops', 'ops'])
 })
 
+test('password bindings keep secrets outside agent arguments and read credentials only on remote calls', async t => {
+  const { project, session, call, calls } = await harness(t)
+  await bindWorkspace(project, { mode: 'deploy', host: 'app', source: 'dist', remoteRoot: '/srv/demo', connection: { user: 'deploy', auth: 'password' } }, { replace: true })
+  const exec = session(project)
+  assert.equal((await call('ssh_binding', exec)).connection.auth, 'password')
+  assert.equal((await call('ssh_deploy', exec)).files, 1)
+  await assert.rejects(call('ssh_status', exec), /缺少 SSH 登录密码/)
+  await assert.rejects(call('ssh_status', exec, { password: 'fixture' }), /unknown argument password/)
+  assert.deepEqual(calls, [])
+})
+
 test('normal tool calls build, preview and publish only the selected project', async t => {
   const { calls, policy, session, call, enabled, project, anchor } = await harness(t)
   const exec = session(project)

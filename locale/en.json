@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SSH and WSL workspaces",
-    "description": "Open SSH workspaces in the sidebar to bind a local project or create a remote operations workspace. Configure and test the connection, edit bindings, or disconnect a workspace there. The agent can publish builds, inspect the server, read logs and restart a bound service. On Windows, Add workspace also offers WSL folders."
+    "description": "Open SSH workspaces in the sidebar to bind a local project or create a remote operations workspace. Connect with an SSH key or an account password, test the connection and manage bindings there. The agent can publish builds, inspect the server, read logs and restart a bound service. On Windows, Add workspace also offers WSL folders."
   }
 }

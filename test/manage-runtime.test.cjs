@@ -39,8 +39,8 @@ async function openHost(root, load) {
     await ctx.plugin(load('@deepseek-ai/dsh-tools').default, {})
     // Management does not execute an agent tool. An unexpected permission lookup fails the test.
     ctx.provide('sandboxPolicy', { resolve: () => assert.fail('unexpected agent sandbox lookup') })
-    // Connection generates fresh browser credentials for this test-only Host.
-    ctx.provide('credentials', { modifyRecord: (_key, change) => change(undefined) })
+    // Isolate the real DSH record backend, including the browser's own credential.
+    await ctx.plugin(load('@deepseek-ai/dsh-credentials-local').default, { path: path.join(root, 'private', 'credentials.yaml'), watch: false })
     await ctx.plugin(load('@deepseek-ai/dsh-host-webserver').default, { host: '127.0.0.1', port: 0 })
     await ctx.plugin(load('@deepseek-ai/dsh-client-connection'), {})
     const connection = ctx.connection
@@ -53,7 +53,7 @@ async function openHost(root, load) {
     const cookie = login.headers.get('set-cookie').split(';')[0]
     await login.arrayBuffer()
     await ctx.plugin(await import('../index.js'))
-    const handler = connection.createSharedFetchHandler('/api')
+    const handler = ctx.connection.createSharedFetchHandler('/api')
     assert.equal(handler.requestBodyMode({ method: 'GET', url: new URL(prefix + 'workspaces', origin) }), 'buffered')
     for (const endpoint of ['bind', 'remote', 'unbind']) {
       assert.equal(handler.requestBodyMode({ method: 'POST', url: new URL(prefix + endpoint, origin) }), 'streaming')
@@ -77,7 +77,7 @@ async function openHost(root, load) {
       assert.ok(response.ok, `${endpoint}: ${response.status} ${JSON.stringify(result)}`)
       return result
     }
-    return { registry: ctx.workspaceRegistry, ok, request, guest, close: () => ctx.fiber.dispose() }
+    return { registry: ctx.workspaceRegistry, credentials: ctx.credentials, ok, request, guest, close: () => ctx.fiber.dispose() }
   } catch (error) {
     await ctx.fiber.dispose()
     throw error
@@ -126,15 +126,28 @@ async function probe() {
     assert.deepEqual(await getBinding(anchor.directory), remoteBinding)
     assert.deepEqual(await readdir(anchor.directory), [])
 
+    const { readWorkspacePassword } = await import('../lib/passwords.js')
+    const passwordBinding = { ...newBinding, connection: { auth: 'password', port: 2222, user: 'deploy' } }
+    const secret = `temporary-${require('node:crypto').randomUUID()}`
+    const credentialForm = { id: local.id, expected: newBinding, binding: passwordBinding, password: secret }
+    assert.equal((await host.request('bind', credentialForm, host.guest)).status, 403)
+    const result = await host.ok('bind', credentialForm)
+    assert.ok(!JSON.stringify(result).includes(secret))
+    assert.deepEqual(result.workspace.binding, passwordBinding)
+    assert.ok((await readWorkspacePassword(host.credentials, local.path, passwordBinding)) === secret)
+
     // Re-open the same temporary JSON storage in a fresh Cordis tree, as on Host restart.
     await host.close()
     host = undefined
     host = await openHost(root, load)
     const rows = (await host.ok('workspaces')).workspaces
     assert.equal(rows.length, 2)
-    assert.deepEqual(rows.find(item => item.id === local.id)?.binding, newBinding)
+    assert.deepEqual(rows.find(item => item.id === local.id)?.binding, passwordBinding)
+    assert.ok(!JSON.stringify(rows).includes(secret), 'catalog must not return the stored password')
+    assert.ok((await readWorkspacePassword(host.credentials, local.path, passwordBinding)) === secret)
     assert.deepEqual(rows.find(item => item.id === anchor.id), anchor)
-    assert.equal((await host.ok('unbind', { id: local.id, expected: newBinding })).workspace.binding, null)
+    assert.equal((await host.ok('unbind', { id: local.id, expected: passwordBinding })).workspace.binding, null)
+    assert.ok(!(await host.credentials.listRecords()).some(record => record.key.startsWith('dsh-ssh/')))
     assert.equal(await getBinding(local.path), null)
     assert.ok(host.registry.get(local.id))
     assert.deepEqual(await getBinding(expectedAnchor), remoteBinding)

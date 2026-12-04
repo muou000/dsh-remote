@@ -1,6 +1,6 @@
 {
   "name": "dsh-ssh",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "repository": { "type": "git", "url": "git+https://github.com/muou000/dsh-remote.git" },
   "description": "Workspace-bound SSH deployments and server operations, with a WSL workspace picker for Windows.",
   "type": "module",
@@ -17,7 +17,7 @@
     "./wsl/icon": "./vendor/wsl/icon.svg",
     "./wsl/locale/*.json": "./vendor/wsl/locale/*.json"
   },
-  "files": ["index.js", "client.js", "client/ssh.js", "bin", "lib/*.js", "lib/remote.py", "vendor/wsl", "cordis.patch.yml", "icon.svg", "locale", "README.md", "LICENSE", "docs/testing.md", "scripts/build-client.mjs", "scripts/smoke-loopback.mjs"],
+  "files": ["index.js", "client.js", "client/ssh.js", "bin", "lib/*.js", "lib/*.cjs", "lib/remote.py", "vendor/wsl", "cordis.patch.yml", "icon.svg", "locale", "README.md", "LICENSE", "docs/testing.md", "scripts/build-client.mjs", "scripts/smoke-loopback.mjs"],
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
     "test": "node scripts/build-client.mjs --check && node --test"

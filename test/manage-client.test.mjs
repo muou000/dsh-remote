@@ -153,3 +153,110 @@ test('a refresh failure withdraws the stale snapshot and its actions until a suc
     available = true; await model.load(); assert.equal(model.snapshot().loaded, true)
   }
 })
+
+for (const kind of ['local', 'remote']) {
+  test(`${kind} password login keeps the secret out of snapshots and sends it only after confirming the host`, async () => {
+    const secret = '  opaque secret  '
+    let trusted = false
+    const { calls, model } = await scenario({
+      probe: () => trusted ? { ...observed, status: 'trusted' } : observed,
+      trust() { trusted = true; return { ...observed, status: 'trusted' } },
+      test: () => ({ status: { hostname: 'web01', exists: true } }),
+      bind: bindReply, remote: args => ({ workspace: { ...anchor, binding: args.binding } }),
+    })
+    model.subscribe(() => assert.ok(!JSON.stringify(model.snapshot()).includes(secret)))
+    model.begin(kind)
+    if (kind === 'local') await model.choose(local.id)
+    fill(model, { host: 'edge.example', port: '2222', name: 'edge', root: '/srv/app', auth: 'password', key: 'unused' })
+    await model.submit('test'); assert.equal(model.snapshot().notice.key, 'passwordUserRequired')
+    model.field('user', 'ops')
+    await model.submit('test'); assert.equal(model.snapshot().notice.key, 'passwordRequired')
+    model.password(secret)
+    await model.submit('test')
+    assert.equal(model.snapshot().pending.probe.fingerprint, fingerprint)
+    assert.ok(calls.every(c => !JSON.stringify(c).includes(secret)))
+    await model.confirm()
+    const tested = model.snapshot().result
+    assert.equal(tested.kind, 'test')
+    assert.equal(calls.at(-1).action, 'test')
+    await model.submit('save')
+    const action = kind === 'local' ? 'bind' : 'remote'
+    assert.equal(calls.at(-1).action, action)
+    assert.equal(model.snapshot().result.tested, 'web01')
+    assert.deepEqual(calls.filter(c => c.body?.password !== undefined).map(c => c.action), ['test', action])
+    for (const { action: verb, body } of calls) {
+      if (verb === action || verb === 'test') assert.equal(body.password, secret)
+      assert.ok(!JSON.stringify(body?.binding ?? {}).includes(secret))
+      assert.ok(!JSON.stringify(body?.expected ?? {}).includes(secret))
+    }
+    assert.deepEqual(calls.at(-1).body.binding.connection, { user: 'ops', port: 2222, auth: 'password' })
+    model.begin('remote'); fill(model, { host: 'edge.example', root: '/srv', user: 'ops', auth: 'password' })
+    await model.submit('test'); assert.equal(model.snapshot().notice.key, 'passwordRequired')
+  })
+}
+
+test('blank password edits can reuse only the original workspace and SSH account, with an expected snapshot', async () => {
+  const conn = { auth: 'password', user: 'ops', port: 2222 }
+  const original = { mode: 'remote', remoteRoot: '/', host: 'edge.example', connection: conn }
+  const row = { ...anchor, binding: original }
+  const { model, calls } = await scenario({ workspaces: () => ({ workspaces: [row] }), probe: () => ({ status: 'trusted' }),
+    test: () => ({ status: { hostname: 'server' } }), bind: args => ({ workspace: { ...row, binding: args.binding } }) })
+  model.begin('edit', row); model.field('root', '/new')
+  await model.submit('test')
+  assert.deepEqual(calls.at(-1).body, { binding: { ...original, remoteRoot: '/new' }, id: row.id, expected: original })
+  model.field('user', 'different')
+  await model.submit('save'); assert.equal(model.snapshot().notice.key, 'passwordRequired')
+  model.field('user', 'ops')
+  await model.submit('save')
+  assert.equal(calls.at(-1).action, 'bind'); assert.equal(calls.at(-1).body.expected, original)
+  assert.equal(Object.hasOwn(calls.at(-1).body, 'password'), false)
+})
+
+test('changing deployment settings invalidates verification but preserves credentials for that account', async () => {
+  let pinned = false
+  const { model, calls } = await scenario({ probe: () => pinned ? { status: 'trusted' } : observed,
+    test: () => ({ status: { hostname: 'server' } }), bind: bindReply })
+  model.begin('local'); await model.choose(local.id)
+  fill(model, { host: 'edge.example', auth: 'password', user: 'ops', root: '/app' }); model.password('fixture-value')
+  await model.submit('test'); assert.ok(model.snapshot().pending)
+  const mark = model.passwordInputKey()
+  model.field('root', '/next'); assert.equal(model.snapshot().pending, null)
+  pinned = true; await model.submit('test'); assert.ok(model.snapshot().tested)
+  fill(model, { source: 'build', service: 'site.service' }); assert.equal(model.snapshot().tested, null)
+  assert.equal(model.passwordInputKey(), mark)
+  await model.submit('save'); assert.equal(calls.at(-1).body.password, 'fixture-value')
+  assert.equal(model.snapshot().result.tested, null)
+})
+
+test('an insecure browser context cannot submit a password or request host trust', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext')
+  Object.defineProperty(globalThis, 'isSecureContext', { configurable: true, value: false })
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'isSecureContext', previous); else delete globalThis.isSecureContext })
+  const { model, calls } = await scenario()
+  model.begin('remote'); fill(model, { host: 'edge.example', name: 'edge', root: '/ops', auth: 'password', user: 'ops' })
+  model.password('password-only-fixture')
+  await model.submit('save')
+  assert.equal(model.snapshot().notice.key, 'securePassword')
+  assert.deepEqual(calls.map(c => c.action), ['workspaces'])
+})
+
+test('cancelling trust, changing endpoint, switching auth and unmount clear both password buffers', async () => {
+  const { model, calls } = await scenario({ probe: () => observed })
+  model.begin('remote'); fill(model, { host: 'edge.example', name: 'first', root: '/ops', auth: 'password', user: 'ops' })
+  for (const [field, replacement] of [['host', 'edge2.example'], ['port', '2223'], ['user', 'ops2'], ['name', 'second']]) {
+    model.field('password', 'secret-sentinel')
+    const previous = model.passwordInputKey()
+    model.field(field, replacement)
+    assert.notEqual(model.passwordInputKey(), previous)
+    await model.submit('test'); assert.equal(model.snapshot().notice.key, 'passwordRequired')
+  }
+  model.password('secret-sentinel'); model.field('auth', 'key'); model.field('auth', 'password')
+  await model.submit('test'); assert.equal(model.snapshot().notice.key, 'passwordRequired')
+  model.password('secret-sentinel'); await model.submit('test'); assert.ok(model.snapshot().pending)
+  model.reject(); await model.submit('test'); assert.equal(model.snapshot().notice.key, 'passwordRequired')
+  model.password('secret-sentinel'); model.stop(); await model.submit('test'); assert.equal(model.snapshot().notice.key, 'passwordRequired')
+  model.password('secret-sentinel'); model.back(); model.begin('local')
+  fill(model, { host: 'edge.example', root: '/app', user: 'ops', auth: 'password' }); await model.choose(local.id)
+  await model.submit('test'); assert.equal(model.snapshot().notice.key, 'passwordRequired')
+  assert.ok(calls.every(c => !JSON.stringify(c).includes('secret-sentinel')))
+})

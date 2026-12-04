@@ -62,6 +62,23 @@ test('direct connection accepts one normalized endpoint and local key paths only
   }
 })
 
+test('password bindings store the login method and account only', () => {
+  const binding = { ...remote, connection: { auth: 'password', user: 'deploy' } }
+  assert.deepEqual(validateBinding(binding), { ...remote, connection: { port: 22, auth: 'password', user: 'deploy' } })
+  for (const connection of [{ auth: 'password' }, { auth: 'password', user: 'deploy', identityFile: '~/.ssh/test' },
+    { auth: 'password', user: 'deploy', password: 'fixture' }, { auth: 'unknown' }]) {
+    assert.throws(() => validateBinding({ ...remote, connection }))
+  }
+})
+
+test('CLI defers changes to a saved-password binding to the DSH owner UI', async t => {
+  const { root, cli } = await setup(t)
+  await bindWorkspace(root, { ...remote, connection: { auth: 'password', user: 'demo' } })
+  await assert.rejects(cli('unbind', '--workspace', root), /SSH 工作区/)
+  await assert.rejects(cli('bind', '--workspace', root, '--mode', 'remote', '--remote-root', '/', '--host', 'other', '--replace'), /SSH 工作区/)
+  assert.equal((await getBinding(root)).connection.auth, 'password')
+})
+
 test('canonical workspace isolation and atomic publish with explicit replacement', async t => {
   const { root, data } = await setup(t)
   const first = path.join(root, 'first')

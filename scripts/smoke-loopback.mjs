@@ -2,7 +2,7 @@
 // The dependency is test-only. See docs/testing.md for setup.
 import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -29,6 +29,10 @@ const local = await mkdtemp(path.join(tmpdir(), 'dsh-ssh-loopback-'))
 const privateKey = utils.generateKeyPairSync('ed25519')
 const hostKey = utils.generateKeyPairSync('ed25519')
 const publicKey = utils.parseKey(privateKey.public)
+// This account rejects public-key logins. Generate its secret per run, including
+// characters and whitespace that must reach the server exactly as entered.
+const testPassword = ` test-$ %'\" 密 ${randomBytes(18).toString('hex')} `
+let passwordLogins = 0
 const clients = new Set()
 const children = new Set()
 const server = new Server({ hostKeys: [hostKey.private] }, connection => {
@@ -36,6 +40,11 @@ const server = new Server({ hostKeys: [hostKey.private] }, connection => {
   connection.on('close', () => clients.delete(connection))
   connection.on('error', () => { /* client may reject the host key */ })
   connection.on('authentication', request => {
+    if (request.username === 'password-smoke') {
+      if (request.method === 'password' && request.password === testPassword) { passwordLogins++; request.accept() }
+      else request.reject(['password'])
+      return
+    }
     const allowed = request.username === 'smoke' && request.method === 'publickey' &&
       request.key.data.equals(publicKey.getPublicSSH()) &&
       (!request.signature || publicKey.verify(request.blob, request.signature, request.hashAlgo) === true)
@@ -118,6 +127,17 @@ try {
   // Drive the actual management form actions through their Fetch handlers. SSH
   // uses its own GUI-created pin, username, port and identity, with no SSH config.
   const routes = new Map(), entries = new Map(), owners = []
+  const records = new Map()
+  const credentials = {
+    readRecord: async key => records.get(key),
+    describeRecord: async key => ({ configured: records.has(key), writable: true }),
+    async modifyRecord(key, mutate) {
+      const value = await mutate(records.get(key))
+      if (value !== undefined) records.set(key, value)
+      return records.get(key)
+    },
+    deleteRecord: async key => { records.delete(key) },
+  }
   const registry = {
     list: () => [...entries.values()], get: id => entries.get(id),
     async create(directory, title) {
@@ -128,7 +148,7 @@ try {
       return row
     },
   }
-  registerWorkspaceUi({ workspaceRegistry: registry, effect: setup => owners.push(setup()),
+  registerWorkspaceUi({ workspaceRegistry: registry, credentials, effect: setup => owners.push(setup()),
     connection: { fetch: { register: route => routes.set(route.path, route) } } })
   const send = async (name, body, signal) => {
     const route = routes.get(`/api/dsh-ssh/manage/${name}`)
@@ -170,16 +190,49 @@ try {
     assert.equal(form.snapshot().result?.row.id, project.id, JSON.stringify(form.snapshot().notice))
     // The direct connection here uses just the information from the visual form.
     const directTools = new Map()
-    registerSsh({ tools: { register: def => directTools.set(def.name, def) }, sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) } })
+    registerSsh({ credentials, tools: { register: def => directTools.set(def.name, def) }, sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) } })
     const directCall = (name, args) => directTools.get(name).execute(args, { agent: { session: { header: { cwd: guiProject } } }, signal: AbortSignal.timeout(60_000) })
     const guiPlan = await directCall('ssh_deploy', { action: 'preview' })
     assert.ok((await directCall('ssh_deploy', { action: 'apply', digest: guiPlan.digest })).release)
     assert.equal((await directCall('ssh_ops', { action: 'read', path: 'current/gui.txt' })).text, 'published from the workspace form')
+
+    // Test the password-only account. The same form is used for both workspace types.
+    const passwordFields = { host: settings.host, port: settings.port, user: 'password-smoke', root: deployTarget, auth: 'password' }
+    await form.load(); form.begin('remote')
+    for (const [key, value] of Object.entries({ ...passwordFields, name: 'password-ops' })) form.field(key, value)
+    form.password('wrong-test-password')
+    await form.submit('test')
+    assert.equal(form.snapshot().notice?.kind, 'error', 'a wrong password must fail')
+    assert.equal(records.size, 0, 'testing does not persist credentials')
+    form.password(testPassword)
+    assert.ok(!JSON.stringify(form.snapshot()).includes(testPassword), 'password must stay out of snapshots')
+    await form.submit('test')
+    assert.equal(form.snapshot().result?.status.current, previous, JSON.stringify(form.snapshot().notice))
+    assert.equal(records.size, 0)
+    await form.submit('save')
+    const opsRow = form.snapshot().result?.row
+    assert.equal(opsRow?.binding.connection.auth, 'password', JSON.stringify(form.snapshot().notice))
+    const opsCall = (name, args) => directTools.get(name).execute(args, { agent: { session: { header: { cwd: opsRow.directory } } }, signal: AbortSignal.timeout(60000) })
+    assert.equal((await opsCall('ssh_status', {})).current, previous)
+    assert.ok(!JSON.stringify(await opsCall('ssh_binding', {})).includes(testPassword))
+    form.askRemove(opsRow); await form.unbind(); assert.equal(records.size, 0)
+
+    const existing = form.snapshot().rows.find(row => row.id === project.id)
+    form.begin('edit', existing)
+    for (const [key, value] of Object.entries({ ...passwordFields, root: `${remoteTemp}/password-site` })) form.field(key, value)
+    form.password(testPassword); await form.submit('save')
+    const pwProject = form.snapshot().result?.row
+    assert.equal(pwProject?.binding.connection.auth, 'password', JSON.stringify(form.snapshot().notice))
+    const passwordPlan = await directCall('ssh_deploy', { action: 'preview' })
+    assert.ok((await directCall('ssh_deploy', { action: 'apply', digest: passwordPlan.digest })).release)
+    assert.equal((await directCall('ssh_ops', { action: 'read', path: 'current/gui.txt' })).text, 'published from the workspace form')
+    assert.ok(passwordLogins >= 4, 'status, deployment and read each need a password login')
+    form.askRemove(pwProject); await form.unbind(); assert.equal(records.size, 0)
   } finally { form.stop(); for (const stop of owners.reverse()) stop?.() }
 
   await writeFile(known, hostRecord(utils.generateKeyPairSync('ed25519').public))
   await assert.rejects(call(anchor, 'ssh_status'), /host key verification failed|remote host identification has changed/i)
-  console.log('PASS: OpenSSH key authentication, two releases, remote file read, changed host key rejection, visual configuration with verified fingerprint, session entry and unbind.')
+  console.log('PASS: key and password-only SSH accounts, application credential save and cleanup, password-based Agent status/deploy/read, verified host keys and GUI workspace lifecycle.')
 } finally {
   for (const client of clients) client.end()
   for (const child of children) child.kill()

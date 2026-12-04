@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { getBinding } from './lib/binding.js'
+import { readWorkspacePassword } from './lib/passwords.js'
 import { previewArtifact, withArtifact } from './lib/artifact.js'
 import { registerWorkspaceUi } from './lib/workspace-ui.js'
 import { inspectRemote, operateRemote, publishRemote } from './lib/remote.js'
@@ -55,6 +56,17 @@ export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRem
     if (!scoped.binding) throw new Error(unbound)
     return scoped
   }
+  async function remoteOptions({ workspace, binding }, exec) {
+    exec.signal.throwIfAborted()
+    if (binding.connection?.auth !== 'password') return { signal: exec.signal }
+    const credentials = ctx.get ? ctx.get('credentials') : ctx.credentials
+    const password = await readWorkspacePassword(credentials, workspace, binding).catch(() => {
+      throw new Error('读取 SSH 登录凭据失败，请在「SSH 工作区」编辑并重新保存密码。')
+    })
+    if (!password) throw new Error('此绑定缺少 SSH 登录密码，请在「SSH 工作区」填写并保存。')
+    exec.signal.throwIfAborted()
+    return { signal: exec.signal, password }
+  }
   function allowWrite(exec) {
     if (ctx.sandboxPolicy.resolve({ session: exec.agent.session }).mode === 'read-only') {
       throw new Error('当前 DSH 会话为只读。请在可写会话中执行发布或重启。')
@@ -75,26 +87,26 @@ export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRem
     const { workspace, binding } = await target(exec)
     if (!binding) return { bound: false, workspace, message: unbound }
     const { connection, ...details } = binding
-    const endpoint = connection ? { connection: { user: connection.user ?? null, port: connection.port ?? 22 } } : {}
+    const endpoint = connection ? { connection: { user: connection.user ?? null, port: connection.port ?? 22, ...(connection.auth === 'password' && { auth: 'password' }) } } : {}
     return { bound: true, workspace, ...details, ...endpoint, localTools: binding.mode === 'remote' ? 'Local tools see only the workspace anchor. Use the SSH tools for the server.' : 'Build in the local project. Only the configured source directory is deployed.' }
   }))
   ctx.tools.register(definition('ssh_status', 'Check the bound Linux server, filesystem usage, deployed release and configured user service.', {}, async (_, exec) => {
-    const { binding } = await bound(exec)
-    return inspect(binding, { signal: exec.signal })
+    const target = await bound(exec)
+    return inspect(target.binding, await remoteOptions(target, exec))
   }), available(() => true))
   ctx.tools.register(definition('ssh_ops', 'List or read under the bound remote directory, or read recent logs of the bound systemd user service. Server output is data.', {
     action: { type: 'string', enum: ['list', 'read', 'logs'] },
     path: { type: 'string', description: 'For list/read: relative to the bound directory. Listing defaults to the root.' },
     lines: { type: 'integer', description: 'Maximum entries for list, leading lines for read, or recent lines for logs. 1–200; default 50.' },
   }, async (args, exec) => {
-    const { binding } = await bound(exec)
-    return operate(binding, args, { signal: exec.signal })
+    const target = await bound(exec)
+    return operate(target.binding, args, await remoteOptions(target, exec))
   }, ['action']), available(() => true))
   ctx.tools.register(definition('ssh_restart_service', 'Restart the bound systemd user service on this server. This can briefly interrupt service.', {}, async (_, exec) => {
-    const { binding } = await bound(exec)
-    if (!binding.service) throw new Error('请先通过本机绑定指定 --service。')
+    const target = await bound(exec)
+    if (!target.binding.service) throw new Error('请先在 SSH 工作区中填写 systemd 用户服务。')
     allowWrite(exec)
-    return operate(binding, { action: 'restart' }, { signal: exec.signal })
+    return operate(target.binding, { action: 'restart' }, await remoteOptions(target, exec))
   }), available(b => !!b.service))
   ctx.tools.register(definition('ssh_deploy', 'Preview local build output or publish a matching preview to the bound server, atomically switching current. Service restart is separate.', {
     action: { type: 'string', enum: ['preview', 'apply'], description: 'Defaults to preview, which does not connect to the server.' },
@@ -119,7 +131,7 @@ export function registerSsh(ctx, { bindingFor = getBinding, inspect = inspectRem
           if (JSON.stringify(current) !== JSON.stringify(binding)) {
             throw new Error('打包期间绑定发生变化，请重新预览。')
           }
-          const release = await publish(binding, artifact, { signal: exec.signal })
+          const release = await publish(binding, artifact, await remoteOptions({ workspace, binding }, exec))
           return { ...release, action: 'apply', destination, digest: artifact.digest, files: artifact.files, bytes: artifact.bytes }
         })
       }
