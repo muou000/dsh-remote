@@ -4,10 +4,13 @@ export function createSshClient(require) {
   const h = React.createElement
   const namespace = 'dshSshManager'
   const panel = 'dsh-ssh.workspaces'
+  const terminalPanel = 'dsh-ssh.terminal'
   const base = 'api/dsh-ssh/manage/'
+  const terminalBase = 'api/dsh-ssh/terminal/'
 
   const zh = {
     title: 'SSH 工作区', intro: '管理本地项目的部署目标，或为服务器创建独立的运维会话。',
+    terminalTitle: 'SSH 终端', terminalIntro: '直接连接已保存的服务器绑定，在 DSH 侧栏输入并执行命令。', terminalRefresh: '刷新工作区', terminalConnect: '连接', terminalConnecting: '正在连接…', terminalDisconnect: '断开', terminalClear: '清屏', terminalInterrupt: '中断', terminalSend: '执行', terminalChoose: '请选择 SSH 工作区', terminalEmpty: '还没有可用的 SSH 绑定，请先在「SSH 工作区」中配置服务器。', terminalOffline: '工作区列表加载失败，请刷新后重试。', terminalExited: 'SSH 会话已退出。', terminalFailed: 'SSH 会话连接失败。', terminalError: '终端操作失败', terminalHint: '命令会在所选服务器上运行。密码输入请使用 SSH 工作区的凭据设置。', terminalReady: 'SSH 终端进程已启动', terminalPlaceholder: '输入命令，例如 uname -a',
     refresh: '刷新', refreshing: '正在刷新…', retry: '重试', back: '返回工作区列表', cancel: '取消',
     local: '绑定本地项目', remote: '新建远程工作区', edit: '编辑绑定', unbind: '解除绑定',
     list: '已绑定工作区', empty: '还没有 SSH 工作区。选择上方的绑定或新建操作开始。',
@@ -49,6 +52,7 @@ export function createSshClient(require) {
   }
   const en = {
     title: 'SSH workspaces', intro: 'Manage deployment targets for local projects and open dedicated server operations sessions.',
+    terminalTitle: 'SSH terminal', terminalIntro: 'Connect to a saved server binding and run commands directly in the DSH sidebar.', terminalRefresh: 'Refresh workspaces', terminalConnect: 'Connect', terminalConnecting: 'Connecting…', terminalDisconnect: 'Disconnect', terminalClear: 'Clear', terminalInterrupt: 'Interrupt', terminalSend: 'Run', terminalChoose: 'Choose an SSH workspace', terminalEmpty: 'No SSH bindings are available. Configure a server in SSH workspaces first.', terminalOffline: 'Could not load workspaces. Refresh and try again.', terminalExited: 'The SSH session has exited.', terminalFailed: 'The SSH session failed.', terminalError: 'Terminal operation failed', terminalHint: 'Commands run on the selected server. Configure password authentication in SSH workspaces.', terminalReady: 'SSH terminal process started', terminalPlaceholder: 'Enter a command, such as uname -a',
     refresh: 'Refresh', refreshing: 'Refreshing…', retry: 'Retry', back: 'Back to workspaces', cancel: 'Cancel',
     local: 'Bind a local project', remote: 'New remote workspace', edit: 'Edit binding', unbind: 'Unbind',
     list: 'Bound workspaces', empty: 'No SSH workspaces yet. Bind a project or create a remote workspace to start.',
@@ -106,6 +110,20 @@ export function createSshClient(require) {
       throw problem('failed', data?.message || `HTTP ${response.status}`)
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw problem('invalidResponse')
+    return data
+  }
+  async function terminalRequest(action, body, signal) {
+    const response = await fetch(terminalBase + action, {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]),
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok) {
+      const error = problem('terminalError', data?.message || `HTTP ${response.status}`)
+      error.remoteCode = data?.error
+      throw error
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw problem('terminalError')
     return data
   }
 
@@ -495,6 +513,168 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
           h('p', null, t('unbindHint')), h('div', { className: 'dsr-actions' }, button(t('unbind'), () => model.unbind(), { disabled, className: 'dsr-danger' }),
             button(t('cancel'), () => model.askRemove(null), { disabled })))))))
   }
+  function cleanTerminalText(value) {
+    return value.replace(/\u001b\][\s\S]*?(?:\u0007|\u001b\\)/g, '')
+      .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+      .replace(/\u001b[()][0-2A-Z]/g, '')
+      .replace(/\u001b./g, '')
+      .replace(/\r/g, '')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+  }
+
+  function createTerminalModel(workspaceCall = request, terminalCall = terminalRequest) {
+    let state = { rows: [], loaded: false, busy: '', workspaceId: '', input: '', session: null, output: '', cursor: 0, notice: null }
+    let active
+    let pollTimer
+    let polling = false
+    const listeners = new Set()
+    function set(patch) {
+      state = { ...state, ...patch }
+      for (const notify of listeners) notify()
+    }
+    function stopPolling() {
+      if (pollTimer !== undefined) clearInterval(pollTimer)
+      pollTimer = undefined
+    }
+    function append(reply) {
+      if (!reply || typeof reply !== 'object') throw problem('terminalError')
+      const replyCursor = Number.isSafeInteger(reply.cursor) ? reply.cursor : state.cursor
+      if (replyCursor < state.cursor) return
+      const fresh = replyCursor > state.cursor
+      const output = fresh && typeof reply.output === 'string' ? cleanTerminalText(reply.output) : ''
+      const truncated = fresh && reply.truncated ? '\\n[output truncated]\\n' : ''
+      set({ session: reply, cursor: Math.max(state.cursor, replyCursor), output: state.output + output + truncated })
+      if (reply.status !== 'running') stopPolling()
+    }
+    async function poll() {
+      if (polling || active || !state.session || state.session.status !== 'running') return
+      polling = true
+      try {
+        const reply = await terminalCall('read', { sessionId: state.session.sessionId, after: state.cursor }, AbortSignal.timeout(60000))
+        append(reply)
+      } catch (error) {
+        if (error.name !== 'TimeoutError' && !active?.signal.aborted) {
+          stopPolling()
+          set({ session: { ...state.session, status: 'failed' }, notice: feedback(error.remoteCode === 'session-not-found' ? 'terminalFailed' : 'terminalError', error.message, 'error') })
+        }
+      } finally {
+        polling = false
+      }
+    }
+    function startPolling() {
+      stopPolling()
+      pollTimer = setInterval(() => { void poll() }, 700)
+    }
+    async function run(busy, action) {
+      if (active) return
+      const life = new AbortController()
+      active = life
+      set({ busy, notice: null })
+      try {
+        await action(life.signal)
+      } catch (error) {
+        if (!life.signal.aborted) set({ notice: feedback(error.uiKey || 'terminalError', error.message, 'error') })
+      } finally {
+        if (active === life) { active = undefined; set({ busy: '' }) }
+      }
+    }
+    return {
+      snapshot: () => state,
+      subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+      async load() {
+        await run('load', async signal => {
+          let reply
+          try { reply = await workspaceCall('workspaces', undefined, signal) }
+          catch (error) { throw Object.assign(error, { uiKey: 'terminalOffline' }) }
+          if (!Array.isArray(reply.workspaces)) throw problem('terminalError')
+          const rows = reply.workspaces.filter(row => row.binding && !row.error)
+          set({ rows, loaded: true, workspaceId: rows.some(row => row.id === state.workspaceId) ? state.workspaceId : '' })
+        })
+      },
+      select(id) {
+        if (active || state.session || !state.rows.some(row => row.id === id)) return
+        set({ workspaceId: id, notice: null })
+      },
+      open() {
+        if (!state.workspaceId || state.session || active) return
+        return run('open', async signal => {
+          const reply = await terminalCall('open', { id: state.workspaceId }, signal)
+          set({ output: '', cursor: 0, session: null })
+          append(reply)
+          if (reply.status === 'running') startPolling()
+        })
+      },
+      send(text) {
+        if (!state.session || state.session.status !== 'running' || active || typeof text !== 'string' || !text) return
+        return run('input', async signal => {
+          const reply = await terminalCall('input', { sessionId: state.session.sessionId, data: text, after: state.cursor }, signal)
+          append(reply)
+        })
+      },
+      setInput(input) { if (!active && typeof input === 'string') set({ input }) },
+      submit() {
+        const input = state.input
+        if (!input.trim() || state.busy || !state.session) return
+        set({ input: '' })
+        return this.send(`${input}\r`)
+      },
+      interrupt() { return this.send('\u0003') },
+      clear() { set({ output: '' }) },
+      close() {
+        const session = state.session
+        if (!session || active) return
+        return run('close', async signal => {
+          await terminalCall('close', { sessionId: session.sessionId }, signal)
+          stopPolling()
+          set({ session: null, output: '', cursor: 0 })
+        })
+      },
+      stop() {
+        stopPolling()
+        active?.abort()
+        active = undefined
+        const session = state.session
+        if (!session) return
+        state = { ...state, session: null }
+        void terminalCall('close', { sessionId: session.sessionId }, AbortSignal.timeout(5000)).catch(() => {})
+      },
+    }
+  }
+
+  const terminalCss = `.dsr-terminal-page{height:100%;min-height:0;box-sizing:border-box;padding:20px clamp(16px,3vw,32px) 24px;display:flex;flex-direction:column;gap:12px;color:var(--dsw-alias-label-primary);font:inherit}.dsr-terminal-content{width:min(1100px,100%);margin:0 auto;display:flex;flex-direction:column;gap:12px;min-height:0;flex:1}.dsr-terminal-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.dsr-terminal-heading{margin:0;font:inherit;font-size:22px;font-weight:600}.dsr-terminal-sub{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.5}.dsr-terminal-controls{display:flex;gap:8px;align-items:end;flex-wrap:wrap}.dsr-terminal-select{min-width:min(420px,100%);height:36px;padding:5px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);font:inherit}.dsr-terminal-screen{flex:1;min-height:260px;margin:0;padding:14px 16px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}.dsr-terminal-form{display:flex;gap:8px;flex-wrap:wrap}.dsr-terminal-input{flex:1;min-width:0;height:38px;padding:6px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);font:13px ui-monospace,SFMono-Regular,Consolas,monospace}.dsr-terminal-btn{min-height:36px;padding:6px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);font:inherit;cursor:pointer}.dsr-terminal-btn:disabled,.dsr-terminal-input:disabled,.dsr-terminal-select:disabled{opacity:.5;cursor:default}.dsr-terminal-primary{background:var(--dsw-alias-state-business-primary);border-color:transparent;color:var(--dsw-alias-label-on-color,var(--dsw-alias-bg-layer-2))}.dsr-terminal-error{color:var(--dsw-alias-state-error-primary);font-size:13px;overflow-wrap:anywhere}.dsr-terminal-status{color:var(--dsw-alias-label-secondary);font-size:12px}@media(max-width:620px){.dsr-terminal-page{padding-left:12px;padding-right:12px}.dsr-terminal-screen{min-height:220px}.dsr-terminal-form{flex-wrap:wrap}.dsr-terminal-input{flex-basis:100%}}@media(pointer:coarse){.dsr-terminal-input,.dsr-terminal-select{font-size:16px}}`
+
+  function TerminalPage({ t }) {
+    const model = React.useMemo(() => createTerminalModel(), [])
+    const state = React.useSyncExternalStore(model.subscribe, model.snapshot)
+    React.useEffect(() => { void model.load(); return model.stop }, [model])
+    const session = state.session
+    const selected = state.rows.find(row => row.id === state.workspaceId)
+    const disabled = !!state.busy
+    const screenRef = React.useRef(null)
+    const followScreen = React.useRef(true)
+    React.useEffect(() => {
+      const screen = screenRef.current
+      if (screen && followScreen.current) screen.scrollTop = screen.scrollHeight
+    }, [state.output])
+    return h('main', { className: 'dsr-terminal-page', 'aria-label': t('terminalTitle') }, h('style', null, terminalCss), h('div', { className: 'dsr-terminal-content' },
+      h('header', { className: 'dsr-terminal-top' }, h('div', null, h('h1', { className: 'dsr-terminal-heading' }, t('terminalTitle')), h('p', { className: 'dsr-terminal-sub' }, t('terminalIntro'))),
+        button(t(state.busy === 'load' ? 'refreshing' : 'terminalRefresh'), () => model.load(), { disabled })),
+      h('div', { className: 'dsr-terminal-controls' }, h('select', { className: 'dsr-terminal-select', value: state.workspaceId, disabled: disabled || !!session, onChange: e => model.select(e.target.value), 'aria-label': t('terminalChoose') },
+        h('option', { value: '' }, t('terminalChoose')), state.rows.map(row => h('option', { key: row.id, value: row.id }, `${row.name || row.directory} · ${targetLabel(row.binding)}`))),
+      !session ? button(t(state.busy === 'open' ? 'terminalConnecting' : 'terminalConnect'), () => model.open(), { className: 'dsr-terminal-btn dsr-terminal-primary', disabled: disabled || !state.workspaceId }) :
+        button(t('terminalDisconnect'), () => model.close(), { className: 'dsr-terminal-btn', disabled: disabled })),
+      !state.loaded && !state.notice && h('p', { className: 'dsr-terminal-status', role: 'status' }, t('refreshing')),
+      state.loaded && !state.rows.length && h('p', { className: 'dsr-terminal-status' }, t('terminalEmpty')),
+      selected && !session && h('p', { className: 'dsr-terminal-status' }, targetLabel(selected.binding)),
+      session && h('div', { className: 'dsr-terminal-status', role: 'status' }, session.status === 'running' ? `${t('terminalReady')} · ${selected ? targetLabel(selected.binding) : ''}` : session.status === 'failed' ? t('terminalFailed') : t('terminalExited')),
+      h('pre', { ref: screenRef, className: 'dsr-terminal-screen', role: 'log', tabIndex: 0, 'aria-label': t('terminalTitle'), onScroll: e => { const element = e.currentTarget; followScreen.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24 } }, state.output || (session ? '' : t('terminalHint'))),
+      h('form', { className: 'dsr-terminal-form', onSubmit: e => { e.preventDefault(); void model.submit() } }, h('input', { className: 'dsr-terminal-input', value: state.input, disabled: !session || session.status !== 'running' || disabled, placeholder: t('terminalPlaceholder'), autoComplete: 'off', spellCheck: false, onChange: e => model.setInput(e.target.value), 'aria-label': t('terminalPlaceholder') }),
+        button(t('terminalSend'), () => model.submit(), { className: 'dsr-terminal-btn dsr-terminal-primary', disabled: !session || session.status !== 'running' || disabled || !state.input.trim() }),
+        button(t('terminalInterrupt'), () => model.interrupt(), { className: 'dsr-terminal-btn', disabled: !session || session.status !== 'running' || disabled }),
+        button(t('terminalClear'), () => model.clear(), { className: 'dsr-terminal-btn', disabled: !state.output })),
+      state.notice && h('p', { className: 'dsr-terminal-error', role: 'alert' }, h('strong', null, t(state.notice.key)), state.notice.detail && ` · ${state.notice.detail}`)))
+  }
+
   function Page({ t, openWorkspace, renderFactorySlot }) {
     const model = React.useMemo(() => createModel(request, openWorkspace), [openWorkspace])
     const state = React.useSyncExternalStore(model.subscribe, model.snapshot)
@@ -509,12 +689,15 @@ html[data-platform=darwin] .dsr-page{padding-top:calc(28px + var(--dsh-frame-top
   return {
     inject: ['slots', 'locale', 'uiWorkspace', 'workspaces', 'remoteAccess'],
     createModel,
+    createTerminalModel,
     apply(ctx) {
       ctx.effect(() => ctx.locale.register(namespace, { zh, en }), 'dsh-ssh: workspace manager translations')
       const t = ctx.locale.bind(namespace)
       const openWorkspace = (id, signal) => enter(ctx, id, signal)
       ctx.remoteAccess.whenAccess('workspace/create', function* () {
+        yield ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: terminalPanel, locale: namespace }, TerminalPage))
         yield ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: panel, locale: namespace, inject: () => ({ openWorkspace }) }, Page))
+        yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: terminalPanel, order: 21, locale: namespace, label: () => t('terminalTitle') }, Icon))
         yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: panel, order: 20, locale: namespace, label: () => t('title') }, Icon))
       })
     },

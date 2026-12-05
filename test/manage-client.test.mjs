@@ -127,6 +127,33 @@ test('editing and confirmed unbinding carry the record seen by the user; conflic
   assert.equal(model.snapshot().rows.find(r => r.id === anchor.id).binding, null)
 })
 
+test('SSH terminal model loads bindings, appends incremental output and closes the session', async () => {
+  const calls = []
+  const workspaceCall = async action => {
+    calls.push(['workspace', action])
+    return { workspaces: [anchor] }
+  }
+  const terminalCall = async (action, body) => {
+    calls.push([action, body])
+    if (action === 'open') return { sessionId: 'terminal-1', output: 'login\\n', cursor: 1, status: 'running' }
+    if (action === 'input') return { sessionId: 'terminal-1', output: 'ok\\n', cursor: 2, status: 'running' }
+    if (action === 'read') return { sessionId: 'terminal-1', output: '', cursor: body.after, status: 'running' }
+    if (action === 'close') return { closed: true }
+    throw new Error(`unexpected terminal action ${action}`)
+  }
+  const model = plugin().createTerminalModel(workspaceCall, terminalCall)
+  await model.load()
+  model.select(anchor.id)
+  await model.open()
+  assert.equal(model.snapshot().output, 'login\\n')
+  await model.send('pwd\\r')
+  assert.equal(model.snapshot().output, 'login\\nok\\n')
+  await model.close()
+  assert.equal(model.snapshot().session, null)
+  assert.deepEqual(calls.map(([action]) => action), ['workspace', 'open', 'input', 'close'])
+})
+
+
 test('a failed picker selection clears the previous local target', async () => {
   const { model } = await scenario()
   model.begin('local'); model.field('id', local.id)
