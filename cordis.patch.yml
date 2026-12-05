@@ -8,10 +8,10 @@
 
 - insert:
     - id: dsh-ssh
-      name: dsh-ssh
+      name: '@muou000/dsh-ssh'
       config: {}
     - id: dsh-ssh-wsl
-      name: dsh-ssh/wsl
+      name: '@muou000/dsh-ssh/wsl'
       config:
         terminal: true
         write: true
