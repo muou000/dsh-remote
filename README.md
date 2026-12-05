@@ -10,7 +10,7 @@
 
 ## 安装与升级
 
-从 [GitHub Releases](https://github.com/muou000/dsh-remote/releases) 下载插件压缩包并解压。在 DSH 的 **插件 → 添加插件** 中选择解压得到的 `package` 目录，或直接选择本项目源码目录。完成安装或从 0.1.0 升级后，按 DSH 的提示重启 Desktop，再从侧栏打开 **SSH 工作区**。原有绑定会按项目路径显示。
+npm 包名为 `@muou000/dsh-ssh`。也可以从 [GitHub Releases](https://github.com/muou000/dsh-remote/releases) 下载插件压缩包并解压。在 DSH 的 **插件 → 添加插件** 中选择解压得到的 `package` 目录，或直接选择本项目源码目录。完成安装或从 0.1.0 升级后，按 DSH 的提示重启 Desktop，再从侧栏打开 **SSH 工作区**。原有绑定会按项目路径显示。
 
 项目基于 DSH Desktop `0.2.2-rc.5`。发布包自带浏览器代码。运行 DSH Host 的账户需要可用的 OpenSSH 客户端。直连时核对首次主机指纹还需要 `ssh-keyscan`，部署时需要 `tar`。目标服务器需要 Linux、`/proc`、Python 3.8+。日志和重启使用 SSH 账户的 systemd 用户服务。
 

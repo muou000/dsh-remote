@@ -6,7 +6,7 @@ import vm from 'node:vm'
 // DSH serves the manifest's one classic-script export, not the source modules.
 // Register that exact artifact and make sure both features are present in it.
 test('published Client entry registers the SSH page even when WSL access is absent', async () => {
-  const source = await readFile(new URL(import.meta.resolve('dsh-ssh/client')), 'utf8')
+  const source = await readFile(new URL(import.meta.resolve('@muou000/dsh-ssh/client')), 'utf8')
   let registration
   const window = { __ModuleLoader__: { load(value) { assert.equal(registration, undefined); registration = value } } }
   vm.runInNewContext(source, { window })
