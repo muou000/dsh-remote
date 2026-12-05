@@ -10,7 +10,7 @@ test('published Client entry registers the SSH page even when WSL access is abse
   let registration
   const window = { __ModuleLoader__: { load(value) { assert.equal(registration, undefined); registration = value } } }
   vm.runInNewContext(source, { window })
-  assert.equal(registration.id, 'dsh-ssh')
+  assert.equal(registration.id, '@muou000/dsh-ssh')
   const client = registration.factory(name => { assert.equal(name, 'react'); return {} })
   const slots = new Map(), access = new Set(), locale = new Set(), stops = []
   client.apply({
